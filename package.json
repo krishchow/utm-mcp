@@ -1,0 +1,35 @@
+{
+  "name": "utm-mcp",
+  "version": "0.1.0",
+  "description": "MCP server and skill that let an AI coding agent create, run, snapshot and operate UTM virtual machines on macOS through a fixed set of operations.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "utm-mcp": "bin/utm-mcp.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skills",
+    "agentdist.json",
+    "README.md"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "validate": "agentdist validate .",
+    "start": "node bin/utm-mcp.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "agentdist": "^0.1.0",
+    "zod": "^4.6.7"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

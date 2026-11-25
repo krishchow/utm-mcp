@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/agentdist/schema/agentdist.schema.json",
+  "engine": "v1",
+  "name": "utm",
+  "description": "An MCP server that creates and operates UTM virtual machines on macOS through a fixed set of operations, with a skill for using it. Linux and Windows guests, no GUI.",
+  "skills": "./skills",
+  "mcpServers": {
+    "utm": {
+      "command": "npx",
+      "args": ["-y", "utm-mcp@{{version}}"],
+      "envPassthrough": ["UTM_MCP_HOST_DIRS", "UTM_MCP_ALLOW_VMS", "UTM_MCP_HOME"],
+      "startupTimeoutSec": 60,
+      "toolTimeoutSec": 900
+    }
+  },
+  "environment": {
+    "UTM_MCP_HOST_DIRS": {
+      "description": "Colon-separated host directories the server may read images and ISOs from, share with guests, and transfer files to and from. Its own exchange directory is always allowed."
+    },
+    "UTM_MCP_ALLOW_VMS": {
+      "description": "Comma-separated names or UUIDs of existing VMs the server may operate. Without this it changes only VMs it created."
+    },
+    "UTM_MCP_HOME": {
+      "description": "Where the server keeps generated install media, its exchange directory and its audit log. Defaults to ~/.utm-mcp."
+    }
+  }
+}
