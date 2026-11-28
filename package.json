@@ -29,6 +29,8 @@
   "scripts": {
     "validate": "agentdist validate . && agentdist pack . --check",
     "gen:plugins": "agentdist pack .",
+    "prepublishOnly": "npm run validate",
+    "release": "node scripts/release.mjs",
     "start": "node bin/utm-mcp.mjs"
   },
   "dependencies": {

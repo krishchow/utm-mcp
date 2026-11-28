@@ -90,10 +90,24 @@ Reports are anonymous: each installation is a random `install:…` id.
 - `skills/utm/`: the skill, with references for Linux guests, Windows guests, and doing the same
   things by hand.
 - `dev/call.mjs`: call one tool over stdio, for development: `node dev/call.mjs list_vms`.
+- `scripts/release.mjs`: cuts a release (below).
+
+## Releasing
+
+From a clean, up-to-date `main`:
+
+```bash
+npm run release -- --otp=<code>            # publish the version in package.json
+npm run release -- patch --otp=<code>      # or minor, major, x.y.z: bump first
+```
+
+It bumps the version, regenerates the plugin manifests for it, validates and publishes to npm, then
+commits the bump, tags `v<version>` and pushes. Nothing is committed, tagged or pushed unless npm
+accepted the package. `--dry-run` goes as far as `npm publish --dry-run` and puts everything back.
 
 ## Requirements
 
 macOS with UTM 5 in `/Applications`, Node 22.13 or later (`engines` in `package.json`; the server
-says so and exits on anything older, and `.nvmrc` picks Node 22 for work on this repository). The first use raises a macOS prompt asking to
-let the calling app control UTM. Windows installs need UTM's Windows guest tools to have been
-downloaded once.
+says so and exits on anything older, and `.nvmrc` picks Node 22 for work on this repository). The
+first use raises a macOS prompt asking to let the calling app control UTM. Windows installs need
+UTM's Windows guest tools to have been downloaded once.
