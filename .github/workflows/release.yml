@@ -47,7 +47,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --force # utm-mcp declares "os": ["darwin"]; --force skips that check for the tooling install
       - name: Select Changesets mode (version / publish / none)
         id: select-mode
         uses: changesets/action/select-mode@v2.1.2
@@ -67,7 +67,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --force # utm-mcp declares "os": ["darwin"]; --force skips that check for the tooling install
       - name: Open or update the Version Packages PR
         uses: changesets/action/version@v2.1.2
         with:
@@ -90,7 +90,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --force # utm-mcp declares "os": ["darwin"]; --force skips that check for the tooling install
       - name: npm auth
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -164,7 +164,7 @@ jobs:
             echo "Waiting for npm to list $PACKAGE@$version ($i/$attempts)…"
             sleep 15
           done
-          npm ci --ignore-scripts
+          npm ci --ignore-scripts --force  # past the "os": ["darwin"] check, as above
           npx --no-install agentdist pack .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
