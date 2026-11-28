@@ -1,33 +1,24 @@
 #!/usr/bin/env node
-// One-line release of utm-mcp:
+// Local alternative to the Release workflow (.github/workflows/release.yml), from the pending
+// changesets:
 //
-//   npm run release -- [patch|minor|major|<x.y.z>] --otp=<code> [--dry-run]
+//   npm run release -- --otp=<code> [--dry-run]
 //
-// From a clean, up-to-date main: optionally bumps the version, regenerates the plugin manifests for
-// it, publishes to npm (prepublishOnly validates the package first), then commits the bump, tags
-// v<version> and pushes. Nothing is committed, tagged or pushed unless npm accepted the package. Pass
-// --otp, since npm asks for two-factor authentication.
+// From a clean, up-to-date main: consumes .changeset/*.md into the version and CHANGELOG.md,
+// regenerates the plugin manifests for the new version, publishes to npm (prepublishOnly validates
+// first), then commits, tags v<version> and pushes. The plugins can move in the same commit because
+// main is pushed only after npm accepted the package; nothing is committed, tagged or pushed otherwise.
+// Pass --otp, since npm asks for two-factor authentication. --dry-run goes as far as
+// `npm publish --dry-run` and puts everything back.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-// What a release changes: the version, and the plugin manifests `agentdist pack` writes, which name it.
-const versioned = [
-  "package.json",
-  "package-lock.json",
-  ".claude-plugin/plugin.json",
-  ".claude-plugin/marketplace.json",
-  ".codex-plugin/plugin.json",
-  ".agents/plugins/marketplace.json",
-  "codex.mcp.json",
-];
-
 const args = process.argv.slice(2).filter((arg) => arg !== "--");
 const dryRun = args.includes("--dry-run");
 const otp = args.find((arg) => arg.startsWith("--otp="));
-const bump = args.find((arg) => !arg.startsWith("--"));
 
 const run = (cmd, cmdArgs, options = {}) => execFileSync(cmd, cmdArgs, { cwd: root, stdio: "inherit", ...options });
 const read = (cmd, cmdArgs) => execFileSync(cmd, cmdArgs, { cwd: root, encoding: "utf8" }).trim();
@@ -36,8 +27,10 @@ const fail = (message) => {
   process.exit(1);
 };
 const version = () => JSON.parse(readFileSync(`${root}package.json`, "utf8")).version;
+// The tree is clean before anything is changed, so this undoes exactly what the release did,
+// including the changeset files `changeset version` deleted.
+const undo = () => run("git", ["checkout", "--", "."]);
 
-if (bump && !/^(patch|minor|major|\d+\.\d+\.\d+(-[\w.]+)?)$/.test(bump)) fail(`unknown version "${bump}"; use patch, minor, major or x.y.z`);
 try {
   read("npm", ["whoami"]);
 } catch {
@@ -48,24 +41,34 @@ if (read("git", ["status", "--porcelain"])) fail("the working tree has uncommitt
 if (read("git", ["branch", "--show-current"]) !== "main") fail("releases are cut from main; merge your branch first");
 run("git", ["fetch", "--quiet", "origin", "main"]);
 if (read("git", ["rev-parse", "HEAD"]) !== read("git", ["rev-parse", "origin/main"])) fail("main differs from origin/main; pull or push first");
+if (!readdirSync(`${root}.changeset`).some((file) => file.endsWith(".md") && file !== "README.md")) {
+  fail("no pending changesets; add one with npx changeset");
+}
 
-if (bump) run("npm", ["version", bump, "--no-git-tag-version"], { stdio: ["inherit", "ignore", "inherit"] });
+// The changelog links each entry to its PR, which needs a GitHub token.
+const env = { ...process.env };
+if (!env.GITHUB_TOKEN) {
+  try {
+    env.GITHUB_TOKEN = read("gh", ["auth", "token"]);
+  } catch {
+    fail("set GITHUB_TOKEN, or sign in with gh auth login, so the changelog can link each entry to its PR");
+  }
+}
+run("npm", ["run", "--silent", "version-packages"], { env });
 const next = version();
 const tag = `v${next}`;
-run("npx", ["--no-install", "agentdist", "pack", "."], { stdio: ["inherit", "ignore", "inherit"] });
-const undoBump = () => run("git", ["checkout", "--", ...versioned]);
+if (!next.includes("-")) run("npx", ["--no-install", "agentdist", "pack", "."], { stdio: ["inherit", "ignore", "inherit"] });
 
 try {
-  const published = read("npm", ["view", `utm-mcp@${next}`, "version"]);
-  if (published) {
-    undoBump();
-    fail(`utm-mcp@${next} is already on npm; pass a version bump`);
+  if (read("npm", ["view", `utm-mcp@${next}`, "version"])) {
+    undo();
+    fail(`utm-mcp@${next} is already on npm`);
   }
 } catch {
-  // npm view exits non-zero for a version (or package) that does not exist yet.
+  // npm view exits non-zero for a version that does not exist yet.
 }
 if (read("git", ["tag", "--list", tag])) {
-  undoBump();
+  undo();
   fail(`tag ${tag} already exists`);
 }
 
@@ -73,17 +76,18 @@ console.log(`release: publishing utm-mcp@${next}${dryRun ? " (dry run)" : ""}`);
 try {
   run("npm", ["publish", "--access", "public", ...(otp ? [otp] : []), ...(dryRun ? ["--dry-run"] : [])]);
 } catch {
-  undoBump();
+  undo();
   fail("npm publish failed; nothing was committed, tagged or pushed");
 }
 
 if (dryRun) {
-  undoBump();
+  undo();
   console.log(`release: dry run done; would commit, tag ${tag} and push`);
   process.exit(0);
 }
 
-if (read("git", ["status", "--porcelain"])) run("git", ["commit", "--quiet", "-m", `Release utm-mcp ${next}`, "--", ...versioned]);
+run("git", ["add", "-A"]);
+run("git", ["commit", "--quiet", "-m", `Release utm-mcp ${next}`]);
 run("git", ["tag", "-a", tag, "-m", `utm-mcp ${next}`]);
 run("git", ["push", "--quiet", "origin", "main", tag]);
 console.log(`release: utm-mcp@${next} published, tagged ${tag} and pushed`);
