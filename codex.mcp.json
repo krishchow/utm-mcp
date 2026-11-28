@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "utm-mcp@0.1.0"
+        "utm-mcp@0.1.1"
       ],
       "env_vars": [
         "UTM_MCP_HOST_DIRS",

@@ -1,6 +1,6 @@
 {
   "name": "utm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "An MCP server that creates and operates UTM virtual machines on macOS through a fixed set of operations, with a skill for using it. Linux and Windows guests, no GUI.",
   "author": {
     "name": "krishchow"
@@ -20,7 +20,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "utm-mcp@0.1.0"
+        "utm-mcp@0.1.1"
       ]
     }
   }
