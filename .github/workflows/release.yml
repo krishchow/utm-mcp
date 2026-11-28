@@ -1,0 +1,178 @@
+name: Release
+
+# Releases are driven by Changesets (https://github.com/changesets/action), as in krishchow/notarize.
+#   1. PRs add `.changeset/*.md` files (`npx changeset`).
+#   2. When they land on main, this workflow opens or updates the "Version Packages" PR. That PR bumps
+#      package.json and CHANGELOG.md. It leaves the plugin pins alone.
+#   3. Merging that PR publishes utm-mcp to npm, then tags vX and creates the GitHub Release.
+#   4. sync-plugin then regenerates the plugin manifests (`agentdist pack`), which pin utm-mcp@X, and
+#      pushes them to main. Plugins install from main, so none pins a version npm doesn't have yet.
+#
+# Runs only when a push to main touches .changeset/ or package.json, or when started by hand from
+# Actions → Release. A manual re-run also finishes a sync-plugin that failed.
+#
+# Auth: npm trusted publishing (OIDC) by default; set it up once with
+#   npm trust github utm-mcp --file release.yml --repo krishchow/utm-mcp --allow-publish
+# Set the NPM_TOKEN secret to publish with a token instead.
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".changeset/**"
+      - "package.json"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  PACKAGE: utm-mcp
+
+jobs:
+  select-mode:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.select-mode.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Select Changesets mode (version / publish / none)
+        id: select-mode
+        uses: changesets/action/select-mode@v2.1.2
+
+  version:
+    needs: select-mode
+    if: needs.select-mode.outputs.mode == 'version'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # commit the version bump to the changeset-release/main branch
+      pull-requests: write # open / update the Version Packages PR
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Open or update the Version Packages PR
+        uses: changesets/action/version@v2.1.2
+        with:
+          # `changeset version`, then the lockfile's own version to match. The plugin pins are left
+          # alone: they move only after npm has the version (sync-plugin below).
+          script: npm run version-packages
+
+  publish:
+    needs: select-mode
+    if: needs.select-mode.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the vX tag and create the GitHub Release
+      id-token: write # npm trusted publishing / provenance
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: npm auth
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > ~/.npmrc
+            echo "Publishing with the NPM_TOKEN secret."
+          else
+            echo "NPM_TOKEN not set — using npm trusted publishing (OIDC)."
+          fi
+      - name: Publish to npm, tag and create the GitHub Release
+        id: publish
+        uses: changesets/action/publish@v2.1.2
+        env:
+          # `changeset publish` runs `npm publish`, whose prepublishOnly runs `npm run validate`
+          # (the package contract, and plugins never ahead of package.json) before anything is uploaded.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: ${{ github.event.repository.private && 'false' || 'true' }}
+      - name: Summary
+        if: steps.publish.outputs.published == 'true'
+        env:
+          PUBLISHED: ${{ steps.publish.outputs.published-packages }}
+        run: |
+          {
+            echo "Published: $PUBLISHED"
+            echo
+            echo 'MCP server (any client): `npx -y utm-mcp`'
+            echo 'Claude Code plugin: `/plugin marketplace add krishchow/utm-mcp` then `/plugin install utm@utm`'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Pins the plugins to the package.json version once npm has it. Runs on every Release run, so it also
+  # finishes an earlier run whose push to main failed. Prereleases are left out: plugin users follow
+  # main and stay on the latest stable version.
+  sync-plugin:
+    needs: [select-mode, publish]
+    if: always() && needs.select-mode.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the plugin pins to main
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Pin the plugins to the published version
+        env:
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          plugin=$(node -p 'require("./.claude-plugin/plugin.json").version')
+          if [[ "$version" == "$plugin" ]]; then echo "The plugins already pin $PACKAGE@$version."; exit 0; fi
+          if [[ "$version" == *-* ]]; then echo "$version is a prerelease; the plugins stay on $plugin."; exit 0; fi
+          # npm can take a few minutes to list a version it just accepted. When this run published,
+          # wait for it, and fail if it never shows up; otherwise the plugins silently stay behind.
+          # When publish didn't run, an unpublished version just means there's nothing to pin yet.
+          attempts=1
+          if [[ "$PUBLISH_RESULT" == "success" ]]; then attempts=40; fi  # 40 × 15s = 10 minutes
+          for ((i = 1; ; i++)); do
+            if [[ "$(npm view "$PACKAGE@$version" version --prefer-online 2>/dev/null)" == "$version" ]]; then break; fi
+            if (( i >= attempts )); then
+              if [[ "$PUBLISH_RESULT" == "success" ]]; then
+                echo "::error::$PACKAGE@$version still isn't on npm 10 minutes after publishing, so the plugins stay on $plugin. Check npm, then re-run this workflow to pin them."
+                exit 1
+              fi
+              echo "$PACKAGE@$version is not on npm; the plugins stay on $plugin."; exit 0
+            fi
+            echo "Waiting for npm to list $PACKAGE@$version ($i/$attempts)…"
+            sleep 15
+          done
+          npm ci --ignore-scripts
+          npx --no-install agentdist pack .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .claude-plugin .codex-plugin codex.mcp.json .agents
+          git commit -m "Pin the plugins to $PACKAGE@$version"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then echo "The plugins now pin $PACKAGE@$version."; exit 0; fi
+            git pull --rebase origin main
+          done
+          echo "::error::$PACKAGE@$version is on npm, but main could not be updated (is it protected?). Re-run this workflow, or run 'npm run gen:plugins' on main and push."
+          exit 1

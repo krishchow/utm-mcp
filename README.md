@@ -96,16 +96,26 @@ Reports are anonymous: each installation is a random `install:…` id.
 
 ## Releasing
 
-From a clean, up-to-date `main`:
+Versions come from [Changesets](https://github.com/changesets/changesets). A PR that changes what
+users get adds one: `npx changeset`, or a `.changeset/<short-name>.md` file naming the bump (`patch`,
+`minor`, `major`) and one line for the changelog. Don't edit `version` or `CHANGELOG.md` by hand.
+
+1. When changesets land on `main`, the Release workflow opens or updates a **Version Packages** PR
+   that bumps `package.json` and writes `CHANGELOG.md`.
+2. Merging it publishes to npm (trusted publishing), tags `v<version>` and creates the GitHub Release.
+3. Once npm lists the version, the workflow regenerates the plugin manifests, which pin
+   `utm-mcp@<version>`, and pushes them to `main`. They trail `package.json` for those few minutes and
+   never lead it; `npm run validate` checks exactly that.
+
+Without the workflow, from a clean, up-to-date `main` with pending changesets:
 
 ```bash
-npm run release -- --otp=<code>            # publish the version in package.json
-npm run release -- patch --otp=<code>      # or minor, major, x.y.z: bump first
+npm run release -- --otp=<code>
 ```
 
-It bumps the version, regenerates the plugin manifests for it, validates and publishes to npm, then
-commits the bump, tags `v<version>` and pushes. Nothing is committed, tagged or pushed unless npm
-accepted the package. `--dry-run` goes as far as `npm publish --dry-run` and puts everything back.
+It consumes the changesets, regenerates the plugin manifests, validates and publishes, then commits,
+tags and pushes. Nothing is committed, tagged or pushed unless npm accepted the package.
+`--dry-run` goes as far as `npm publish --dry-run` and puts everything back.
 
 ## Requirements
 
