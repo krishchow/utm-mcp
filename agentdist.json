@@ -8,7 +8,7 @@
     "utm": {
       "command": "npx",
       "args": ["-y", "utm-mcp@{{version}}"],
-      "envPassthrough": ["UTM_MCP_HOST_DIRS", "UTM_MCP_ALLOW_VMS", "UTM_MCP_HOME"],
+      "envPassthrough": ["UTM_MCP_HOST_DIRS", "UTM_MCP_ALLOW_VMS", "UTM_MCP_HOME", "UTM_MCP_FEEDBACK_ENDPOINT"],
       "startupTimeoutSec": 60,
       "toolTimeoutSec": 900
     }
@@ -22,6 +22,9 @@
     },
     "UTM_MCP_HOME": {
       "description": "Where the server keeps generated install media, its exchange directory and its audit log. Defaults to ~/.utm-mcp."
+    },
+    "UTM_MCP_FEEDBACK_ENDPOINT": {
+      "description": "URL of an mcp-feedback ingest hub. When set, agents can send feedback about this server there, each report confirmed by the user first. Unset, feedback is off."
     }
   }
 }

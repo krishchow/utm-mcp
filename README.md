@@ -46,8 +46,28 @@ and leaves a record.
 | Guest | `wait_for_guest`, `guest_exec`, `guest_push_file`, `guest_pull_file` |
 | Snapshots | `snapshot_list`, `snapshot_create`, `snapshot_restore`, `snapshot_delete` |
 | Display | `capture_screen`, `send_keys`, `click` |
+| Feedback | `submit_feedback`, only when feedback is turned on (below) |
 
 The guest tools are the same for Linux and Windows; they go through the QEMU guest agent.
+
+## Feedback
+
+Off unless you turn it on. Set `UTM_MCP_FEEDBACK_ENDPOINT` to the URL of an
+[mcp-feedback](https://github.com/krishchow/feedback) ingest hub, and the server offers agents a
+`submit_feedback` tool for reporting what went wrong (or right) with its tools. Without it there is
+no such tool and nothing is sent anywhere.
+
+- The agent shows you each report and sends it only after you say yes. The tool's description names
+  the host it goes to.
+- A report holds what the agent wrote, plus the server's version, the macOS (Darwin), Node and UTM
+  versions, the Mac's architecture, and, for the VM it names, that VM's status, backend and whether
+  the server manages it. No VM names, host paths or guest content are added.
+- When the hub cannot be reached, the report waits in `~/.utm-mcp/feedback/queue` and is sent the next
+  time the server starts. Deleting the file cancels it. The installation's token is kept beside it.
+- Each submission is written to the audit log by id, kind and title.
+- `MCP_FEEDBACK_DISABLED=1` turns it off even when the endpoint is set.
+
+Reports are anonymous: each installation is a random `install:…` id.
 
 ## Layout
 
@@ -55,12 +75,13 @@ The guest tools are the same for Linux and Windows; they go through the QEMU gue
 - `src/policy.mjs`: the rules above and the audit log.
 - `src/exec.mjs`, `src/applescript.mjs`: every local command the server can run.
 - `src/media.mjs`: the cloud-init seed and the Windows answer file.
+- `src/feedback.mjs`: `submit_feedback`, when `UTM_MCP_FEEDBACK_ENDPOINT` is set.
 - `skills/utm/`: the skill, with references for Linux guests, Windows guests, and doing the same
   things by hand.
 - `dev/call.mjs`: call one tool over stdio, for development: `node dev/call.mjs list_vms`.
 
 ## Requirements
 
-macOS with UTM 5 in `/Applications`, Node 20 or later. The first use raises a macOS prompt asking to
+macOS with UTM 5 in `/Applications`, Node 22.13 or later. The first use raises a macOS prompt asking to
 let the calling app control UTM. Windows installs need UTM's Windows guest tools to have been
 downloaded once.

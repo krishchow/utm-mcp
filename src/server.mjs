@@ -9,6 +9,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import * as scripts from "./applescript.mjs";
 import { osascript, utmctl, utmctlOk } from "./exec.mjs";
+import { feedbackGuidance, registerUtmFeedback } from "./feedback.mjs";
 import { buildLinuxSeed, buildWindowsSupport, removeMedia } from "./media.mjs";
 import { audit, describePolicy, FILES_DIR, hostPath, isManaged, requireManaged } from "./policy.mjs";
 import * as utm from "./utm.mjs";
@@ -26,9 +27,12 @@ const server = new McpServer(
     instructions:
       "Creates and operates UTM virtual machines on this Mac. Tools that change or enter a VM work only on VMs this server created (or ones its operator allowed); every other VM is visible in list_vms but read-only. " +
       "A VM being started does not mean its guest is ready: call wait_for_guest before guest_exec or file transfer. " +
-      "delete_vm and snapshot_restore cannot be undone, so confirm with the user before using them on anything they care about. Call get_policy to see which host directories you may use.",
+      "delete_vm and snapshot_restore cannot be undone, so confirm with the user before using them on anything they care about. Call get_policy to see which host directories you may use." +
+      feedbackGuidance,
   },
 );
+
+registerUtmFeedback(server, VERSION);
 
 /** Register a tool whose handler returns a plain object. Every call is written to the audit log. */
 function tool(name, config, handler) {
