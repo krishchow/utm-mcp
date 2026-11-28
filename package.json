@@ -30,7 +30,7 @@
     "validate": "agentdist validate . && node scripts/check-plugins.mjs",
     "gen:plugins": "agentdist pack .",
     "changeset": "changeset",
-    "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
+    "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts --force",
     "prepublishOnly": "npm run validate",
     "release": "node scripts/release.mjs",
     "start": "node bin/utm-mcp.mjs"
