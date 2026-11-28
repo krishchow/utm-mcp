@@ -64,9 +64,10 @@ The guest tools are the same for Linux and Windows; they go through the QEMU gue
 ## Feedback
 
 Off unless you turn it on. Set `UTM_MCP_FEEDBACK_ENDPOINT` to the URL of an
-[mcp-feedback](https://github.com/krishchow/feedback) ingest hub, and the server offers agents a
-`submit_feedback` tool for reporting what went wrong (or right) with its tools. Without it there is
-no such tool and nothing is sent anywhere.
+[mcp-feedback](https://github.com/krishchow/feedback) ingest hub, or `MCP_FEEDBACK_ENDPOINT` to cover
+every MCP server that reads it at once, and the server offers agents a `submit_feedback` tool for
+reporting what went wrong (or right) with its tools. The first wins when both are set. With neither
+there is no such tool and nothing is sent anywhere.
 
 - The agent shows you each report and sends it only after you say yes. The tool's description names
   the host it goes to.
@@ -86,7 +87,8 @@ Reports are anonymous: each installation is a random `install:…` id.
 - `src/policy.mjs`: the rules above and the audit log.
 - `src/exec.mjs`, `src/applescript.mjs`: every local command the server can run.
 - `src/media.mjs`: the cloud-init seed and the Windows answer file.
-- `src/feedback.mjs`: `submit_feedback`, when `UTM_MCP_FEEDBACK_ENDPOINT` is set.
+- `src/feedback.mjs`: `submit_feedback`, when `UTM_MCP_FEEDBACK_ENDPOINT` or `MCP_FEEDBACK_ENDPOINT`
+  is set.
 - `skills/utm/`: the skill, with references for Linux guests, Windows guests, and doing the same
   things by hand.
 - `dev/call.mjs`: call one tool over stdio, for development: `node dev/call.mjs list_vms`.

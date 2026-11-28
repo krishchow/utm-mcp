@@ -33,7 +33,14 @@
     "utm": {
       "command": "npx",
       "args": ["-y", "utm-mcp@{{version}}"],
-      "envPassthrough": ["UTM_MCP_HOST_DIRS", "UTM_MCP_ALLOW_VMS", "UTM_MCP_HOME", "UTM_MCP_FEEDBACK_ENDPOINT"],
+      "envPassthrough": [
+        "UTM_MCP_HOST_DIRS",
+        "UTM_MCP_ALLOW_VMS",
+        "UTM_MCP_HOME",
+        "UTM_MCP_FEEDBACK_ENDPOINT",
+        "MCP_FEEDBACK_ENDPOINT",
+        "MCP_FEEDBACK_DISABLED"
+      ],
       "startupTimeoutSec": 60,
       "toolTimeoutSec": 900
     }
@@ -49,7 +56,13 @@
       "description": "Where the server keeps generated install media, its exchange directory and its audit log. Defaults to ~/.utm-mcp."
     },
     "UTM_MCP_FEEDBACK_ENDPOINT": {
-      "description": "URL of an mcp-feedback ingest hub. When set, agents can send feedback about this server there, each report confirmed by the user first. Unset, feedback is off."
+      "description": "URL of an mcp-feedback ingest hub. When set, agents can send feedback about this server there, each report confirmed by the user first. Unset, MCP_FEEDBACK_ENDPOINT is used; with neither, feedback is off."
+    },
+    "MCP_FEEDBACK_ENDPOINT": {
+      "description": "The same, shared by every MCP server that reads it, so one setting covers them all."
+    },
+    "MCP_FEEDBACK_DISABLED": {
+      "description": "1 turns feedback off whatever endpoint is set."
     }
   }
 }
