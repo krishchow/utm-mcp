@@ -1,0 +1,27 @@
+{
+  "name": "utm",
+  "version": "0.1.0",
+  "description": "An MCP server that creates and operates UTM virtual machines on macOS through a fixed set of operations, with a skill for using it. Linux and Windows guests, no GUI.",
+  "author": {
+    "name": "krishchow"
+  },
+  "homepage": "https://github.com/krishchow/utm-mcp",
+  "repository": "https://github.com/krishchow/utm-mcp",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "utm",
+    "virtual-machines",
+    "macos",
+    "qemu"
+  ],
+  "mcpServers": {
+    "utm": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "utm-mcp@0.1.0"
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "utm",
+  "owner": {
+    "name": "krishchow"
+  },
+  "plugins": [
+    {
+      "name": "utm",
+      "source": "./",
+      "description": "Create and operate UTM virtual machines on macOS through a fixed set of operations, with a skill for using them."
+    }
+  ]
+}

@@ -4,11 +4,36 @@
   "name": "utm",
   "description": "An MCP server that creates and operates UTM virtual machines on macOS through a fixed set of operations, with a skill for using it. Linux and Windows guests, no GUI.",
   "skills": "./skills",
+  "listing": {
+    "displayName": "utm",
+    "shortDescription": "Create and operate UTM virtual machines on macOS",
+    "longDescription": "An MCP server that sits between your agent and UTM: each tool is one fixed operation (create a Linux VM from a cloud image, install Windows unattended, clone, start, snapshot, run a command or move a file inside the guest), limited to VMs it created and host directories you allow, with every call in an audit log. The skill teaches the agent the order of operations and what to do when something fails.",
+    "category": "Developer Tools",
+    "keywords": ["mcp", "utm", "virtual-machines", "macos", "qemu"],
+    "defaultPrompts": [
+      "Make me a throwaway Debian VM",
+      "Set up a Windows 11 VM from this ISO",
+      "Snapshot this VM, then run the installer inside it"
+    ],
+    "author": { "name": "krishchow" },
+    "homepage": "https://github.com/krishchow/utm-mcp",
+    "repository": "https://github.com/krishchow/utm-mcp",
+    "license": "MIT"
+  },
+  "pack": {
+    "claude-plugin": {
+      "marketplace": { "description": "Create and operate UTM virtual machines on macOS through a fixed set of operations, with a skill for using them." }
+    },
+    "codex-plugin": {
+      "capabilities": ["Read", "Write"],
+      "marketplace": { "pluginDisplayName": "utm — UTM virtual machines on macOS", "policy": { "installation": "AVAILABLE" } }
+    }
+  },
   "mcpServers": {
     "utm": {
       "command": "npx",
       "args": ["-y", "utm-mcp@{{version}}"],
-      "envPassthrough": ["UTM_MCP_HOST_DIRS", "UTM_MCP_ALLOW_VMS", "UTM_MCP_HOME"],
+      "envPassthrough": ["UTM_MCP_HOST_DIRS", "UTM_MCP_ALLOW_VMS", "UTM_MCP_HOME", "UTM_MCP_FEEDBACK_ENDPOINT"],
       "startupTimeoutSec": 60,
       "toolTimeoutSec": 900
     }
@@ -22,6 +47,9 @@
     },
     "UTM_MCP_HOME": {
       "description": "Where the server keeps generated install media, its exchange directory and its audit log. Defaults to ~/.utm-mcp."
+    },
+    "UTM_MCP_FEEDBACK_ENDPOINT": {
+      "description": "URL of an mcp-feedback ingest hub. When set, agents can send feedback about this server there, each report confirmed by the user first. Unset, feedback is off."
     }
   }
 }

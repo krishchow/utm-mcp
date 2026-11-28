@@ -84,6 +84,36 @@ Never send `space` or `enter` blindly. Look with `capture_screen` first: the foc
 | `wait_for_guest` is ready but `ip` is null | The agent is up and the guest has no address. Inspect with `guest_exec`. Usual after cloning a cloud-init guest. |
 | A new Linux VM never becomes ready | The image may be for the wrong architecture, or may not run cloud-init. |
 
+When a tool fails in a way this table does not explain, or you had to work around the server to finish, offer to report it (next section).
+
+## Reporting problems with utm-mcp
+
+`submit_feedback` is there only when the person running the server has turned feedback on. If it is not in your tool list and the user wants to report a problem, point them at https://github.com/krishchow/utm-mcp/issues instead.
+
+When the server's tools let the user down, tell its maintainers with `submit_feedback`. They read reports later with no access to this session or this Mac, so write for that reader.
+
+**When to file**
+
+- A tool errored, timed out or did something its description did not lead you to expect: `create_windows_vm` never reaching a ready guest, `wait_for_guest` still `ready: false` long after the guest booted, a snapshot that did not restore what it held.
+- The user needed something the tools could not do, such as a setting `configure_vm` does not offer.
+- A tool worked, but you had to guess its arguments, retry, or fall back to `send_keys` and `capture_screen` to get past something.
+- Something worked notably well.
+
+Do not file about the guest operating system itself, the user's own images or ISOs, a refusal whose message names the setting to change (`UTM_MCP_HOST_DIRS`, `UTM_MCP_ALLOW_VMS`), or a call you got wrong against a clearly documented tool.
+
+Finish or get blocked on the user's request first. Then show the user the exact report you would file (kind, severity, title, body and context) and ask whether to submit it. File only after an explicit yes to that report; a complaint, a request for help or silence is not a yes. If they change it, show the new version and ask again. One report per distinct problem, not one per failed call.
+
+**What to include**
+
+- `kind` (`bug`, `tool_failure`, `feature_request`, `friction`, `praise` or `other`), `severity` (`blocker`, `major`, `minor`), a one-line `title` naming the tool and the problem, and a `body` saying what happened and why it mattered.
+- `context.goal`, `context.expected`, `context.actual`, and `context.tool_calls` in order, each with a short `arguments_summary` and any `error` text.
+- `context.references.vmId`: the UUID of the VM involved, if there is one. The server adds that VM's status and backend, and its own, macOS's and UTM's versions.
+- `context.repro_steps`, `context.workaround` and `context.suggestion` when you have them.
+
+**What to leave out.** The report leaves this Mac. No passwords (`create_windows_vm` returns one), keys or tokens, nothing personal about the user, no host paths or VM names that reveal who they are (say "a Debian 13 cloud image" rather than the path), and guest output only as far as it shows the problem. Do not fill in `context.server_context`.
+
+**Afterwards.** Tell the user it was filed. If the result says `queued`, the feedback service could not be reached: the report is waiting on this Mac and goes out the next time the server starts; pass on the note, which says how to cancel it. If the tool reports a size limit, shorten that field and submit again. Otherwise submit once: if a call timed out and you cannot tell whether it went through, say so rather than sending it again.
+
 ## Without the server
 
 If the MCP server is not connected, the same operations exist as `utmctl` commands and AppleScript. [references/utmctl.md](references/utmctl.md), [references/configuration.md](references/configuration.md) and the guest references describe them. Nothing then enforces the rules above, so apply them yourself: touch only VMs you created or the user named.
