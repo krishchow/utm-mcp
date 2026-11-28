@@ -1,6 +1,6 @@
 {
   "name": "utm-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server and skill that let an AI coding agent create, run, snapshot and operate UTM virtual machines on macOS through a fixed set of operations.",
   "type": "module",
   "license": "MIT",
