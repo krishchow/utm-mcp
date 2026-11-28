@@ -1,6 +1,14 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
 
+// npx only warns about package.json's engines, so say it plainly instead of failing later on a
+// missing API. Kept in step with "engines".
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 22 || (major === 22 && minor < 13)) {
+  process.stderr.write(`utm-mcp needs Node 22.13 or later; this is Node ${process.versions.node}.\n`);
+  process.exit(1);
+}
+
 const INSTALLER_COMMANDS = new Set(["install", "uninstall", "status", "harnesses"]);
 const argv = process.argv.slice(2);
 

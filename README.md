@@ -3,11 +3,22 @@
 An MCP server that lets an AI coding agent set up and manage [UTM](https://getutm.app) virtual
 machines on macOS, and a skill that teaches the agent to use it. No GUI and no desktop control.
 
+As a plugin, which your harness keeps up to date:
+
+- **Claude Code:** `/plugin marketplace add krishchow/utm-mcp`, then `/plugin install utm@utm`.
+- **Codex:** it reads `.codex-plugin/plugin.json` and `.agents/plugins/marketplace.json` from this
+  repository.
+
+Or into any harness agentdist supports (Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI and
+others), for you or for one repository:
+
 ```bash
 npx utm-mcp install     # pick harnesses, and user or repository scope
 ```
 
-Installed by [agentdist](https://github.com/krishchow/agentdist) from `agentdist.json`.
+Both set up the same server and skill, from `agentdist.json`; the plugin manifests are generated
+from it with `npm run gen:plugins`. Either way the server runs from npm with `npx`, and the settings
+below are read from your environment.
 
 ## A broker, not a shell
 
@@ -82,6 +93,7 @@ Reports are anonymous: each installation is a random `install:…` id.
 
 ## Requirements
 
-macOS with UTM 5 in `/Applications`, Node 22.13 or later. The first use raises a macOS prompt asking to
+macOS with UTM 5 in `/Applications`, Node 22.13 or later (`engines` in `package.json`; the server
+says so and exits on anything older, and `.nvmrc` picks Node 22 for work on this repository). The first use raises a macOS prompt asking to
 let the calling app control UTM. Windows installs need UTM's Windows guest tools to have been
 downloaded once.

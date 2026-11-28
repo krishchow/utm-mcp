@@ -4,6 +4,12 @@
   "description": "MCP server and skill that let an AI coding agent create, run, snapshot and operate UTM virtual machines on macOS through a fixed set of operations.",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://github.com/krishchow/utm-mcp",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/krishchow/utm-mcp.git"
+  },
+  "bugs": "https://github.com/krishchow/utm-mcp/issues",
   "bin": {
     "utm-mcp": "bin/utm-mcp.mjs"
   },
@@ -21,7 +27,8 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "validate": "agentdist validate .",
+    "validate": "agentdist validate . && agentdist pack . --check",
+    "gen:plugins": "agentdist pack .",
     "start": "node bin/utm-mcp.mjs"
   },
   "dependencies": {

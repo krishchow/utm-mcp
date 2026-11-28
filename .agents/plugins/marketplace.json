@@ -1,0 +1,22 @@
+{
+  "name": "utm",
+  "interface": {
+    "displayName": "utm"
+  },
+  "plugins": [
+    {
+      "name": "utm",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE"
+      },
+      "category": "Developer Tools",
+      "interface": {
+        "displayName": "utm — UTM virtual machines on macOS"
+      }
+    }
+  ]
+}
