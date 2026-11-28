@@ -1,19 +1,21 @@
 // Agent feedback about this server, through mcp-feedback. A copy running on a user's Mac has no store
 // its maintainer could read, so reports go to an mcp-feedback ingest hub, and only when the person
-// running the server names one in UTM_MCP_FEEDBACK_ENDPOINT. The repository names no hub: without the
-// variable there is no submit_feedback tool and nothing is sent anywhere. Every report is shown to the
-// user and sent only after they confirm it.
+// running the server names one: UTM_MCP_FEEDBACK_ENDPOINT, or MCP_FEEDBACK_ENDPOINT, shared by every
+// server that reads it. The repository names no hub: with neither set there is no submit_feedback
+// tool and nothing is sent anywhere. Every report is shown to the user and sent only after they
+// confirm it.
 import { readFile } from "node:fs/promises";
 import { arch, release } from "node:os";
 import { dirname, join } from "node:path";
 import { feedbackConfirmInstructions, registerFeedback } from "mcp-feedback";
-import { feedbackDisabled, remoteStore } from "mcp-feedback/remote";
+import { feedbackEndpoint, remoteStore } from "mcp-feedback/remote";
 import { UTMCTL } from "./exec.mjs";
 import { audit, HOME, isManaged } from "./policy.mjs";
 import * as utm from "./utm.mjs";
 
-const ENDPOINT = process.env.UTM_MCP_FEEDBACK_ENDPOINT?.trim();
-const enabled = Boolean(ENDPOINT) && !feedbackDisabled();
+// Undefined when neither variable is set or MCP_FEEDBACK_DISABLED is.
+const ENDPOINT = feedbackEndpoint({ variable: "UTM_MCP_FEEDBACK_ENDPOINT" });
+const enabled = Boolean(ENDPOINT);
 
 /** Appended to the server's instructions, or empty when feedback is off. */
 export const feedbackGuidance = enabled

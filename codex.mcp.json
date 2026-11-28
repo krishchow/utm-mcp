@@ -10,7 +10,9 @@
         "UTM_MCP_HOST_DIRS",
         "UTM_MCP_ALLOW_VMS",
         "UTM_MCP_HOME",
-        "UTM_MCP_FEEDBACK_ENDPOINT"
+        "UTM_MCP_FEEDBACK_ENDPOINT",
+        "MCP_FEEDBACK_ENDPOINT",
+        "MCP_FEEDBACK_DISABLED"
       ],
       "startup_timeout_sec": 60,
       "tool_timeout_sec": 900
