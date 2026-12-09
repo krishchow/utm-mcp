@@ -1,5 +1,11 @@
 # utm-mcp
 
+## 0.2.0
+
+### Minor Changes
+
+- [#6](https://github.com/krishchow/utm-mcp/pull/6) [`ba643ec`](https://github.com/krishchow/utm-mcp/commit/ba643ec8de73102406266aa3dec0cbf9b85a2ee1) Thanks [@krishchow](https://github.com/krishchow)! - Add macOS guests: `create_macos_vm` installs macOS on Apple's Virtualization framework from an IPSW (or the latest one UTM downloads), `wait_for_macos_install` follows it, the first `start_vm` sets up the account with Remote Login, and `wait_for_guest`, `guest_exec` and file transfer reach the guest over SSH with a key the server authorises.
+
 ## 0.1.1
 
 ### Patch Changes
