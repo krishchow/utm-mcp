@@ -125,9 +125,11 @@ end run
 export const CREATE_MACOS = `
 on run argv
   set {vmName, ipswPath, memoryMib, cpuCount, diskMib, vmNotes} to argv
+  -- Made outside the tell block: inside it, UTM is asked to resolve the file and fails.
+  if ipswPath is not "" then set ipswFile to POSIX file ipswPath
   tell application "UTM"
     set cfg to {name:vmName, notes:vmNotes, os:macOS, memory:(memoryMib as integer), cpu cores:(cpuCount as integer), drives:{{guest size:(diskMib as integer)}}}
-    if ipswPath is not "" then set cfg to cfg & {macRecoveryIpsw:(POSIX file ipswPath)}
+    if ipswPath is not "" then set cfg to cfg & {macRecoveryIpsw:ipswFile}
     set vm to make new virtual machine with properties {backend:apple, configuration:cfg}
     return id of vm
   end tell

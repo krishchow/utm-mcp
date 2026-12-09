@@ -13,8 +13,8 @@ macOS guests run on Apple's Virtualization framework, not QEMU, and have no QEMU
 
 ## Creating one
 
-1. `create_macos_vm`. With no `ipsw`, UTM downloads the latest macOS this Mac supports: about 25 GB, at whatever speed Apple's CDN gives (about 4 MB/s when checked). It is kept in UTM's cache, so the next VM skips the download. Each VM takes about 30 GB of disk once installed; check free space first. The result includes the account's password; there is nothing else to do with it.
-2. `wait_for_macos_install`, repeatedly. `progress` stays at 0 during the download, then runs to 1 in about 4 minutes.
+1. `create_macos_vm`. With no `ipsw`, the server takes the latest macOS this Mac can run from Apple's catalog. If that image is already on disk (UTM's own cache, or the server's in `~/.utm-mcp/images`), the VM is created and the install starts at once. Otherwise the server downloads it from Apple over 8 connections, checks its SHA-1 against the catalog and keeps it, and the VM is created when it is done. The image is about 25 GB: about 5 minutes at 90 MB/s, where UTM's own single-connection download took over an hour on the same line. Each VM takes about 30 GB of disk once installed; the tool refuses up front when there is not room. The result includes the account's password; there is nothing else to do with it.
+2. `wait_for_macos_install`, repeatedly, with the VM's name: it has no UUID until the download is done. It reports `phase` (`downloading`, `verifying the download`, `installing`) and `progress`. A download that was interrupted, for example because the server restarted, resumes on the next call. The installation takes about 4 minutes.
 3. `start_vm`. The first start after installation creates the account, logs it in automatically and turns on Remote Login. There is no Setup Assistant to click through.
 4. `wait_for_guest`. It was ready about 15 seconds after the start. On this first call the server signs in once with the password, authorises its own SSH key, writes `/etc/sudoers.d/utm-mcp`, and deletes the saved password.
 

@@ -13,6 +13,7 @@ import { feedbackGuidance, registerUtmFeedback } from "./feedback.mjs";
 import { buildLinuxSeed, buildWindowsSupport, removeMedia } from "./media.mjs";
 import { audit, describePolicy, FILES_DIR, hostPath, isManaged, requireManaged } from "./policy.mjs";
 import * as macos from "./macos.mjs";
+import * as images from "./restore-image.mjs";
 import * as utm from "./utm.mjs";
 
 const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -78,6 +79,36 @@ function requireStoppedForSnapshot(found, action) {
 
 async function newVmName(name) {
   if (await utm.vmExists(name)) throw new Error(`A virtual machine named "${name}" already exists.`);
+  if (macos.pendingCreate(name)) throw new Error(`A macOS VM named "${name}" is already waiting for its restore image to download.`);
+}
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const gib = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
+/** Create a macOS VM from a restore image on disk and start installing. Returns its UUID. */
+async function createAndInstallMacos(name, ipsw, plan) {
+  const notes = `${NOTES}\n${macos.userNote(plan.username)}`;
+  const id = await osascript(scripts.CREATE_MACOS, [name, ipsw, plan.memory_mib, plan.cpus, plan.disk_mib, notes], { timeoutMs: 600_000 });
+  await osascript(scripts.INSTALL_MACOS, [id], { timeoutMs: 600_000 });
+  return id;
+}
+
+// VMs waiting for their restore image, by name: download, then create and install. Started by
+// create_macos_vm, and again by wait_for_macos_install after the server restarts.
+const creating = new Map();
+
+function finishCreate(name) {
+  if (creating.has(name)) return creating.get(name);
+  const plan = macos.pendingCreate(name);
+  const job = (async () => {
+    const ipsw = await images.download(plan.image);
+    const id = await createAndInstallMacos(name, ipsw, plan);
+    macos.clearPendingCreate(name);
+    return id;
+  })();
+  job.catch(() => creating.delete(name)); // The next wait retries, resuming the download.
+  creating.set(name, job);
+  return job;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -207,12 +238,12 @@ tool("clone_vm", {
 tool("create_macos_vm", {
   description:
     "Create a macOS VM on Apple's Virtualization framework and start installing macOS into it. Apple silicon only. " +
-    "Without an IPSW, UTM first downloads the latest macOS this Mac supports (about 25 GB, kept in its cache for the next VM; progress stays at 0 while it downloads). Returns once the installation has started. The finished VM takes about 30 GB of disk. " +
-    "Then: poll wait_for_macos_install until it is done (about 5 minutes once the image is on disk), call start_vm, whose first start sets up the account with automatic login and Remote Login, and poll wait_for_guest, which authorises the server's SSH key and gives the account passwordless sudo. " +
+    "Without an IPSW, the server takes the latest macOS this Mac can run from Apple's catalog. If that image is not on disk yet, it downloads it from Apple (about 25 GB, over several connections; minutes on a fast line) and keeps it for the next VM, and the VM is created once the download is done. The finished VM takes about 30 GB of disk. " +
+    "Then: poll wait_for_macos_install with the VM's name until installed is true (it reports the download, then the installation, about 5 minutes), call start_vm, whose first start sets up the account with automatic login and Remote Login, and poll wait_for_guest, which authorises the server's SSH key and gives the account passwordless sudo. " +
     "Setting the account up without any clicks needs macOS 27 or later on both this Mac and the guest; on older versions the guest stops at Setup Assistant, which you would have to drive with capture_screen, click and send_keys.",
   inputSchema: {
     name: newName.describe("Name for the new VM."),
-    ipsw: z.string().optional().describe("Absolute host path of a macOS restore image (.ipsw), inside an allowed host directory. Leave out to download the latest."),
+    ipsw: z.string().optional().describe("Absolute host path of a macOS restore image (.ipsw), inside an allowed host directory. Leave out to use the latest from Apple."),
     memory_mib: z.number().int().min(4096).max(65536).default(8192),
     cpus: z.number().int().min(2).max(32).default(4),
     disk_gib: z.number().int().min(40).max(2048).default(64).describe("Size of the system disk. It is sparse: the host only stores what the guest writes."),
@@ -221,30 +252,64 @@ tool("create_macos_vm", {
   },
   annotations: change,
 }, async (args) => {
-  const ipsw = args.ipsw ? hostPath(args.ipsw) : "";
+  let ipsw = args.ipsw ? hostPath(args.ipsw) : null;
   await newVmName(args.name);
+  let image = null;
+  if (!ipsw) {
+    image = await images.latestImage();
+    ipsw = images.existingImage(image);
+  }
+  const needed = images.VM_BYTES + (ipsw ? 0 : 26 * 1024 ** 3);
+  if (images.freeBytes() < needed) {
+    throw new Error(`A macOS VM needs about ${gib(needed)} free disk space${ipsw ? "" : ", including the restore image download"}; ${gib(images.freeBytes())} is free.`);
+  }
   const password = args.password ?? randomBytes(9).toString("base64url");
-  const notes = `${NOTES}\n${macos.userNote(args.username)}`;
-  const id = await osascript(scripts.CREATE_MACOS, [args.name, ipsw, args.memory_mib, args.cpus, args.disk_gib * 1024, notes], { timeoutMs: 600_000 });
+  const plan = { memory_mib: args.memory_mib, cpus: args.cpus, disk_mib: args.disk_gib * 1024, username: args.username };
   macos.savePendingAccount(args.name, { username: args.username, password });
-  await osascript(scripts.INSTALL_MACOS, [id], { timeoutMs: 600_000 });
+  const account = { name: args.name, username: args.username, password, ...(image ? { macos: `${image.version} (${image.build})` } : {}) };
+  if (ipsw) {
+    try {
+      const id = await createAndInstallMacos(args.name, ipsw, plan);
+      return { id, ...account, status: "installing", next: "Poll wait_for_macos_install until installed is true, then call start_vm and poll wait_for_guest." };
+    } catch (error) {
+      removeMedia(args.name);
+      throw error;
+    }
+  }
+  macos.savePendingCreate(args.name, { ...plan, image });
+  finishCreate(args.name);
   return {
-    id,
-    name: args.name,
-    username: args.username,
-    password,
-    status: "installing",
-    next: "Poll wait_for_macos_install until installed is true, then call start_vm and poll wait_for_guest.",
+    ...account,
+    status: "downloading",
+    next: `The restore image is downloading; the VM is created when it is done. Poll wait_for_macos_install with vm "${args.name}" until installed is true, then call start_vm and poll wait_for_guest.`,
   };
 });
 
 tool("wait_for_macos_install", {
-  description: "Wait for a macOS installation started by create_macos_vm. Returns `installed: true` when it has finished, or the progress so far (0 to 1) when the time runs out; call it again to keep waiting. Progress stays at 0 while UTM downloads the restore image.",
+  description: "Wait for a macOS VM started by create_macos_vm: first its restore image download, if it needed one, then the installation. Returns `installed: true` when it has finished, or the phase and progress so far (0 to 1) when the time runs out; call it again to keep waiting. Use the VM's name while it is downloading: it has no UUID until then.",
   inputSchema: { vm, timeout_seconds: z.number().int().min(1).max(600).default(300) },
   annotations: readOnly,
 }, async (args) => {
-  const found = await managedVm(args.vm);
   const deadline = Date.now() + args.timeout_seconds * 1000;
+  const plan = macos.pendingCreate(args.vm);
+  if (plan) {
+    const outcome = await Promise.race([
+      finishCreate(args.vm).then((id) => ({ id }), (error) => ({ error })),
+      sleep(Math.max(0, deadline - Date.now())).then(() => null),
+    ]);
+    if (!outcome) {
+      const status = images.downloadStatus(plan.image);
+      return {
+        name: args.vm,
+        installed: false,
+        phase: status?.phase === "verifying" ? "verifying the download" : "downloading",
+        progress: status?.size ? Number((status.bytes / status.size).toFixed(3)) : 0,
+        ...(status?.size ? { downloaded: `${gib(status.bytes)} of ${gib(status.size)}` } : {}),
+      };
+    }
+    if (outcome.error) throw new Error(`${outcome.error.message} Call wait_for_macos_install again to retry; the download resumes where it stopped.`);
+  }
+  const found = await managedVm(args.vm);
   for (;;) {
     const state = await macos.installProgress(found.id);
     if (state.error) {
@@ -254,8 +319,8 @@ tool("wait_for_macos_install", {
       );
     }
     if (!state.installing) return { id: found.id, name: found.name, installed: true, next: "Call start_vm, then poll wait_for_guest." };
-    if (Date.now() >= deadline) return { id: found.id, name: found.name, installed: false, progress: state.progress };
-    await new Promise((done) => setTimeout(done, 5000));
+    if (Date.now() >= deadline) return { id: found.id, name: found.name, installed: false, phase: "installing", progress: state.progress };
+    await sleep(5000);
   }
 });
 

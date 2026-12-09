@@ -67,6 +67,12 @@ reaches them over SSH instead: UTM turns on Remote Login when it sets the guest 
 `~/.utm-mcp/media/<vm>/` only until then. Setting a macOS guest up without clicks needs macOS 27 or
 later on both the host and the guest.
 
+Without an IPSW of your own, `create_macos_vm` reads Apple's catalog
+(`mesu.apple.com`) and downloads the image from the URL it names on `updates.cdn-apple.com`, over
+several connections, checking it against the catalog's SHA-1. These are the only network requests the
+server makes besides feedback. Images are kept in `~/.utm-mcp/images`; UTM's own cached image is
+reused when it is the same one.
+
 ## Feedback
 
 Off unless you turn it on. Set `UTM_MCP_FEEDBACK_ENDPOINT` to the URL of an

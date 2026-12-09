@@ -43,6 +43,26 @@ function clearPendingAccount(vmName) {
   rmSync(accountFile(vmName), { force: true });
 }
 
+// A VM whose restore image is still downloading does not exist in UTM yet: UTM reads the hardware
+// model from the image when it creates the VM. What to create is kept here until then.
+const createFile = (vmName) => join(MEDIA_DIR, vmName, "macos-create.json");
+
+export function savePendingCreate(vmName, plan) {
+  writeFileSync(join(mediaDir(vmName), "macos-create.json"), JSON.stringify(plan), { mode: 0o600 });
+}
+
+export function pendingCreate(vmName) {
+  try {
+    return JSON.parse(readFileSync(createFile(vmName), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingCreate(vmName) {
+  rmSync(createFile(vmName), { force: true });
+}
+
 /** The account the server signs in as, from the VM's notes; null for a VM it cannot reach over SSH. */
 export async function sshUser(id) {
   const notes = await osascript(scripts.GET_NOTES, [id]).catch(() => "");

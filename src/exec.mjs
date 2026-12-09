@@ -8,6 +8,8 @@ export const OSASCRIPT = "/usr/bin/osascript";
 export const HDIUTIL = "/usr/bin/hdiutil";
 export const SSH = "/usr/bin/ssh";
 export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
+export const PLUTIL = "/usr/bin/plutil";
+export const SW_VERS = "/usr/bin/sw_vers";
 
 const MAX_OUTPUT = 200_000;
 
