@@ -40,14 +40,7 @@ guest_push_file  guest_path: C:\Users\Public\in.zip
 
 ## Shutting down
 
-`stop_vm` with mode `request` was ignored by Windows: the VM was still running two minutes later. Shut it down from inside, then let `stop_vm` wait for it:
-
-```
-guest_exec  command: ["shutdown", "/s", "/t", "0"]
-stop_vm     mode: request
-```
-
-Shutdown took up to a minute and a half.
+Windows ignored UTM's shutdown request: the VM was still running two minutes later. So `stop_vm` with mode `request` asks the guest agent whether the guest is Windows and, if it is, runs `shutdown /s /t 0` inside it, then waits up to two minutes. Shutdown took up to a minute and a half when run by hand. If the guest agent is not answering yet, `stop_vm` can only send UTM's request; use mode `force` then.
 
 ## Snapshots and suspend
 

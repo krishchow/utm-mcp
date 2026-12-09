@@ -184,7 +184,7 @@ tool("create_windows_vm", {
     username: args.username,
     password,
     status: "installing",
-    next: "Poll wait_for_guest until ready (about 20 minutes). Use capture_screen to watch. If the screen shows a firmware shell or 'Press any key to boot from CD', stop the VM and start it again with boot_from_cd. Afterwards shut the guest down (guest_exec shutdown /s /t 0, then stop_vm) and call detach_media.",
+    next: "Poll wait_for_guest until ready (about 20 minutes). Use capture_screen to watch. If the screen shows a firmware shell or 'Press any key to boot from CD', stop the VM and start it again with boot_from_cd. Afterwards call stop_vm, then detach_media.",
   };
 });
 
@@ -289,14 +289,19 @@ tool("start_vm", {
 });
 
 tool("stop_vm", {
-  description: "Stop a VM. `request` shuts the guest OS down cleanly and waits up to two minutes (on macOS it runs `shutdown` inside the guest, which ignores the plain request; Windows guests often ignore it too, so shut those down with guest_exec and `shutdown /s /t 0`, then call this to wait); `force` powers it off at once, like pulling the plug; `kill` ends the VM process and is for a VM that does not respond to force.",
+  description: "Stop a VM. `request` shuts the guest OS down cleanly and waits up to two minutes (Windows and macOS ignore UTM's plain request, so on those it runs `shutdown` inside the guest, through the guest agent or SSH); `force` powers it off at once, like pulling the plug; `kill` ends the VM process and is for a VM that does not respond to force.",
   inputSchema: { vm, mode: z.enum(["request", "force", "kill"]).default("request") },
   annotations: change,
 }, async (args) => {
   const found = await managedVm(args.vm);
   if (found.status === "stopped") return { id: found.id, name: found.name, status: "stopped" };
-  // macOS ignores UTM's shutdown request, so shut it down from inside when the server can reach it.
-  const shutDownInside = args.mode === "request" && found.status === "started" && found.backend === "apple" && (await macos.shutdown(found));
+  // Windows and macOS ignore UTM's shutdown request, so shut them down from inside when the server can
+  // reach the guest. Otherwise, and for Linux, the request is sent as usual.
+  let shutDownInside = false;
+  if (args.mode === "request" && found.status === "started") {
+    if (found.backend === "apple") shutDownInside = await macos.shutdown(found);
+    else if (await utm.isWindowsGuest(found.id)) shutDownInside = await utm.shutdownWindows(found.id);
+  }
   // A guest that is already shutting down from the inside needs no second request.
   if (!shutDownInside && (found.status === "started" || args.mode !== "request")) await utmctlOk(["stop", found.id, `--${args.mode}`]);
   const stopped = await utm.waitForStatus(found.id, "stopped", args.mode === "request" ? 120_000 : 20_000);
@@ -304,7 +309,7 @@ tool("stop_vm", {
     id: found.id,
     name: found.name,
     status: await utm.status(found.id),
-    ...(stopped ? {} : { note: args.mode === "request" ? "The guest has not shut down yet; Windows guests often ignore the request. Shut it down from inside with guest_exec ([\"shutdown\", \"/s\", \"/t\", \"0\"] on Windows, [\"systemctl\", \"poweroff\"] on Linux) and call stop_vm again to wait, or use mode force." : "Still stopping." }),
+    ...(stopped ? {} : { note: args.mode === "request" ? "The guest has not shut down yet. If the server could not reach it (no guest agent or SSH yet), it only sent UTM's request, which Windows and macOS ignore. Shut it down from inside with guest_exec once wait_for_guest is ready, and call stop_vm again to wait, or use mode force." : "Still stopping." }),
   };
 });
 
