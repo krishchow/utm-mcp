@@ -92,6 +92,18 @@ export async function waitForGuest(id, timeoutMs) {
   }
 }
 
+/** Whether the guest agent answers and the guest is Windows. Linux guests have no cmd.exe, so they answer no. */
+export async function isWindowsGuest(id) {
+  const result = await utmctl(["exec", id, "--hide", "--cmd", "cmd.exe", "/c", "ver"], { timeoutMs: 20_000 });
+  return result.code === 0 && !result.timedOut && /Windows/i.test(result.stdout);
+}
+
+/** Windows often ignores the shutdown request UTM sends, so shut it down from inside. */
+export async function shutdownWindows(id) {
+  const result = await utmctl(["exec", id, "--hide", "--cmd", "shutdown.exe", "/s", "/t", "0"], { timeoutMs: 30_000 });
+  return result.code === 0 && !result.timedOut;
+}
+
 export async function snapshots(id) {
   const out = await utmctlOk(["snapshot", "list", id, "--json"]);
   return JSON.parse(out || "[]").map((item) => ({

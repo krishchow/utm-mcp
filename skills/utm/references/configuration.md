@@ -128,4 +128,4 @@ Not exercised here; check `sdef /Applications/UTM.app` before using them.
 
 - `export vm to file` and `import new virtual machine from file` move a VM as a `.utm` package.
 - `install guest tools vm` puts the Windows guest tools ISO in the VM's empty removable drive.
-- The Apple backend (`backend:apple`) has its own configuration record, with `directory shares` in place of the share mode and registry, and macOS guests can be installed unattended with `install`. Guest commands and file transfer go through the QEMU guest agent, so they are a QEMU-backend feature.
+- The Apple backend (`backend:apple`) has its own configuration record, with `directory shares` in place of the share mode and registry. Creating and installing macOS guests on it (`os:macOS`, `install`, `query install`, and `utmctl start --provision-…`) is covered in [macos-guests.md](macos-guests.md). Guest commands and file transfer go through the QEMU guest agent, so the server uses SSH for Apple VMs.

@@ -121,6 +121,49 @@ on run argv
 end run
 `;
 
+// macOS on the Apple backend. Without an IPSW, install downloads the latest one this Mac supports.
+export const CREATE_MACOS = `
+on run argv
+  set {vmName, ipswPath, memoryMib, cpuCount, diskMib, vmNotes} to argv
+  -- Made outside the tell block: inside it, UTM is asked to resolve the file and fails.
+  if ipswPath is not "" then set ipswFile to POSIX file ipswPath
+  tell application "UTM"
+    set cfg to {name:vmName, notes:vmNotes, os:macOS, memory:(memoryMib as integer), cpu cores:(cpuCount as integer), drives:{{guest size:(diskMib as integer)}}}
+    if ipswPath is not "" then set cfg to cfg & {macRecoveryIpsw:ipswFile}
+    set vm to make new virtual machine with properties {backend:apple, configuration:cfg}
+    return id of vm
+  end tell
+end run
+`;
+
+export const INSTALL_MACOS = `${LOOKUP}
+on run argv
+  set vm to my lookup(item 1 of argv)
+  tell application "UTM" to install vm
+end run
+`;
+
+// "installing<tab>progress", or an error when the installation failed or none was started.
+export const INSTALL_PROGRESS = `${LOOKUP}
+on run argv
+  set vm to my lookup(item 1 of argv)
+  tell application "UTM"
+    set p to query install vm
+    return (installing of p as text) & tab & (progress of p as text)
+  end tell
+end run
+`;
+
+export const GET_NOTES = `${LOOKUP}
+on run argv
+  set vm to my lookup(item 1 of argv)
+  tell application "UTM"
+    set cfg to configuration of vm
+    return notes of cfg
+  end tell
+end run
+`;
+
 export const SET_MAC = `${LOOKUP}
 on run argv
   set vm to my lookup(item 1 of argv)

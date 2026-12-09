@@ -12,6 +12,8 @@ import { osascript, utmctl, utmctlOk } from "./exec.mjs";
 import { feedbackGuidance, registerUtmFeedback } from "./feedback.mjs";
 import { buildLinuxSeed, buildWindowsSupport, removeMedia } from "./media.mjs";
 import { audit, describePolicy, FILES_DIR, hostPath, isManaged, requireManaged } from "./policy.mjs";
+import * as macos from "./macos.mjs";
+import * as images from "./restore-image.mjs";
 import * as utm from "./utm.mjs";
 
 const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -65,8 +67,48 @@ async function stoppedVm(ref, action) {
   return found;
 }
 
+/** Apple Virtualization VMs can only be snapshotted or rolled back while stopped. */
+function requireStoppedForSnapshot(found, action) {
+  if (found.backend === "apple" && found.status !== "stopped") {
+    throw new Error(
+      `"${found.name}" is ${found.status}, and a macOS VM can only ${action} while stopped: it has no running-state snapshots. ` +
+        "Call stop_vm first (it shuts macOS down cleanly), then try again.",
+    );
+  }
+}
+
 async function newVmName(name) {
   if (await utm.vmExists(name)) throw new Error(`A virtual machine named "${name}" already exists.`);
+  if (macos.pendingCreate(name)) throw new Error(`A macOS VM named "${name}" is already waiting for its restore image to download.`);
+}
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const gib = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
+/** Create a macOS VM from a restore image on disk and start installing. Returns its UUID. */
+async function createAndInstallMacos(name, ipsw, plan) {
+  const notes = `${NOTES}\n${macos.userNote(plan.username)}`;
+  const id = await osascript(scripts.CREATE_MACOS, [name, ipsw, plan.memory_mib, plan.cpus, plan.disk_mib, notes], { timeoutMs: 600_000 });
+  await osascript(scripts.INSTALL_MACOS, [id], { timeoutMs: 600_000 });
+  return id;
+}
+
+// VMs waiting for their restore image, by name: download, then create and install. Started by
+// create_macos_vm, and again by wait_for_macos_install after the server restarts.
+const creating = new Map();
+
+function finishCreate(name) {
+  if (creating.has(name)) return creating.get(name);
+  const plan = macos.pendingCreate(name);
+  const job = (async () => {
+    const ipsw = await images.download(plan.image);
+    const id = await createAndInstallMacos(name, ipsw, plan);
+    macos.clearPendingCreate(name);
+    return id;
+  })();
+  job.catch(() => creating.delete(name)); // The next wait retries, resuming the download.
+  creating.set(name, job);
+  return job;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -91,14 +133,15 @@ tool("get_vm", {
 }, async (args) => {
   const found = await utm.resolveVm(args.vm);
   const detail = await utm.describeVm(found.id);
-  const addresses = found.status === "started" ? await utm.guestAddresses(found.id) : null;
+  const apple = found.backend === "apple";
+  const addresses = found.status !== "started" ? null : apple ? [await macos.guestIp(found.id)].filter(Boolean) : await utm.guestAddresses(found.id);
   let snapshotList = [];
   try {
     snapshotList = await utm.snapshots(found.id);
   } catch {
     // Not every backend has snapshots.
   }
-  return { ...found, managed: isManaged(found), ...detail, guest_agent: addresses !== null, guest_addresses: addresses ?? [], snapshots: snapshotList };
+  return { ...found, managed: isManaged(found), ...detail, guest_agent: !apple && addresses !== null, ...(apple ? { ssh_user: await macos.sshUser(found.id) } : {}), guest_addresses: addresses ?? [], snapshots: snapshotList };
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -172,7 +215,7 @@ tool("create_windows_vm", {
     username: args.username,
     password,
     status: "installing",
-    next: "Poll wait_for_guest until ready (about 20 minutes). Use capture_screen to watch. If the screen shows a firmware shell or 'Press any key to boot from CD', stop the VM and start it again with boot_from_cd. Afterwards shut the guest down (guest_exec shutdown /s /t 0, then stop_vm) and call detach_media.",
+    next: "Poll wait_for_guest until ready (about 20 minutes). Use capture_screen to watch. If the screen shows a firmware shell or 'Press any key to boot from CD', stop the VM and start it again with boot_from_cd. Afterwards call stop_vm, then detach_media.",
   };
 });
 
@@ -192,6 +235,95 @@ tool("clone_vm", {
   return { id: copy.id, name: copy.name, mac, status: "stopped", cloned_from: source.name };
 });
 
+tool("create_macos_vm", {
+  description:
+    "Create a macOS VM on Apple's Virtualization framework and start installing macOS into it. Apple silicon only. " +
+    "Without an IPSW, the server takes the latest macOS this Mac can run from Apple's catalog. If that image is not on disk yet, it downloads it from Apple (about 25 GB, over several connections; minutes on a fast line) and keeps it for the next VM, and the VM is created once the download is done. The finished VM takes about 30 GB of disk. " +
+    "Then: poll wait_for_macos_install with the VM's name until installed is true (it reports the download, then the installation, about 5 minutes), call start_vm, whose first start sets up the account with automatic login and Remote Login, and poll wait_for_guest, which authorises the server's SSH key and gives the account passwordless sudo. " +
+    "Setting the account up without any clicks needs macOS 27 or later on both this Mac and the guest; on older versions the guest stops at Setup Assistant, which you would have to drive with capture_screen, click and send_keys.",
+  inputSchema: {
+    name: newName.describe("Name for the new VM."),
+    ipsw: z.string().optional().describe("Absolute host path of a macOS restore image (.ipsw), inside an allowed host directory. Leave out to use the latest from Apple."),
+    memory_mib: z.number().int().min(4096).max(65536).default(8192),
+    cpus: z.number().int().min(2).max(32).default(4),
+    disk_gib: z.number().int().min(40).max(2048).default(64).describe("Size of the system disk. It is sparse: the host only stores what the guest writes."),
+    username: z.string().regex(macos.USERNAME).default("agent").describe("Short name of the administrator account to create."),
+    password: z.string().min(1).max(64).regex(/^[^\n]*$/).optional().describe("Password for that account. One is generated and returned if you leave this out."),
+  },
+  annotations: change,
+}, async (args) => {
+  let ipsw = args.ipsw ? hostPath(args.ipsw) : null;
+  await newVmName(args.name);
+  let image = null;
+  if (!ipsw) {
+    image = await images.latestImage();
+    ipsw = images.existingImage(image);
+  }
+  const needed = images.VM_BYTES + (ipsw ? 0 : 26 * 1024 ** 3);
+  if (images.freeBytes() < needed) {
+    throw new Error(`A macOS VM needs about ${gib(needed)} free disk space${ipsw ? "" : ", including the restore image download"}; ${gib(images.freeBytes())} is free.`);
+  }
+  const password = args.password ?? randomBytes(9).toString("base64url");
+  const plan = { memory_mib: args.memory_mib, cpus: args.cpus, disk_mib: args.disk_gib * 1024, username: args.username };
+  macos.savePendingAccount(args.name, { username: args.username, password });
+  const account = { name: args.name, username: args.username, password, ...(image ? { macos: `${image.version} (${image.build})` } : {}) };
+  if (ipsw) {
+    try {
+      const id = await createAndInstallMacos(args.name, ipsw, plan);
+      return { id, ...account, status: "installing", next: "Poll wait_for_macos_install until installed is true, then call start_vm and poll wait_for_guest." };
+    } catch (error) {
+      removeMedia(args.name);
+      throw error;
+    }
+  }
+  macos.savePendingCreate(args.name, { ...plan, image });
+  finishCreate(args.name);
+  return {
+    ...account,
+    status: "downloading",
+    next: `The restore image is downloading; the VM is created when it is done. Poll wait_for_macos_install with vm "${args.name}" until installed is true, then call start_vm and poll wait_for_guest.`,
+  };
+});
+
+tool("wait_for_macos_install", {
+  description: "Wait for a macOS VM started by create_macos_vm: first its restore image download, if it needed one, then the installation. Returns `installed: true` when it has finished, or the phase and progress so far (0 to 1) when the time runs out; call it again to keep waiting. Use the VM's name while it is downloading: it has no UUID until then.",
+  inputSchema: { vm, timeout_seconds: z.number().int().min(1).max(600).default(300) },
+  annotations: readOnly,
+}, async (args) => {
+  const deadline = Date.now() + args.timeout_seconds * 1000;
+  const plan = macos.pendingCreate(args.vm);
+  if (plan) {
+    const outcome = await Promise.race([
+      finishCreate(args.vm).then((id) => ({ id }), (error) => ({ error })),
+      sleep(Math.max(0, deadline - Date.now())).then(() => null),
+    ]);
+    if (!outcome) {
+      const status = images.downloadStatus(plan.image);
+      return {
+        name: args.vm,
+        installed: false,
+        phase: status?.phase === "verifying" ? "verifying the download" : "downloading",
+        progress: status?.size ? Number((status.bytes / status.size).toFixed(3)) : 0,
+        ...(status?.size ? { downloaded: `${gib(status.bytes)} of ${gib(status.size)}` } : {}),
+      };
+    }
+    if (outcome.error) throw new Error(`${outcome.error.message} Call wait_for_macos_install again to retry; the download resumes where it stopped.`);
+  }
+  const found = await managedVm(args.vm);
+  for (;;) {
+    const state = await macos.installProgress(found.id);
+    if (state.error) {
+      throw new Error(
+        `UTM has no installation in progress for "${found.name}": ${state.error} ` +
+          "UTM forgets a finished installation when it restarts, so if one completed earlier, call start_vm; otherwise create the VM again.",
+      );
+    }
+    if (!state.installing) return { id: found.id, name: found.name, installed: true, next: "Call start_vm, then poll wait_for_guest." };
+    if (Date.now() >= deadline) return { id: found.id, name: found.name, installed: false, phase: "installing", progress: state.progress };
+    await sleep(5000);
+  }
+});
+
 // ---------------------------------------------------------------------------------------------
 // Running
 
@@ -205,26 +337,44 @@ tool("start_vm", {
   annotations: change,
 }, async (args) => {
   const found = await managedVm(args.vm);
-  await utmctlOk(["start", found.id, "--hide", ...(args.disposable ? ["--disposable"] : [])]);
+  // An Apple VM's window has to be open for capture_screen, so it is not hidden.
+  const apple = found.backend === "apple";
+  const account = apple ? macos.pendingAccount(found.name) : null;
+  const argv = ["start", found.id, ...(apple ? [] : ["--hide"]), ...(args.disposable ? ["--disposable"] : [])];
+  // UTM applies provisioning only on the first start after macOS is installed and ignores it after.
+  if (account) argv.push(...macos.provisioningArgs(account));
+  await utmctlOk(argv, account ? { input: `${account.password}\n` } : undefined);
   if (args.boot_from_cd) await utm.pressKeyThroughBoot(found.id, 20);
-  return { id: found.id, name: found.name, status: await utm.status(found.id) };
+  return {
+    id: found.id,
+    name: found.name,
+    status: await utm.status(found.id),
+    ...(account ? { note: `On the first start after installation macOS sets up the account "${account.username}" by itself. Poll wait_for_guest.` } : {}),
+  };
 });
 
 tool("stop_vm", {
-  description: "Stop a VM. `request` asks the guest OS to shut down cleanly and waits up to two minutes (Windows guests often ignore it; shut those down with guest_exec and `shutdown /s /t 0`, then call this to wait); `force` powers it off at once, like pulling the plug; `kill` ends the VM process and is for a VM that does not respond to force.",
+  description: "Stop a VM. `request` shuts the guest OS down cleanly and waits up to two minutes (Windows and macOS ignore UTM's plain request, so on those it runs `shutdown` inside the guest, through the guest agent or SSH); `force` powers it off at once, like pulling the plug; `kill` ends the VM process and is for a VM that does not respond to force.",
   inputSchema: { vm, mode: z.enum(["request", "force", "kill"]).default("request") },
   annotations: change,
 }, async (args) => {
   const found = await managedVm(args.vm);
   if (found.status === "stopped") return { id: found.id, name: found.name, status: "stopped" };
+  // Windows and macOS ignore UTM's shutdown request, so shut them down from inside when the server can
+  // reach the guest. Otherwise, and for Linux, the request is sent as usual.
+  let shutDownInside = false;
+  if (args.mode === "request" && found.status === "started") {
+    if (found.backend === "apple") shutDownInside = await macos.shutdown(found);
+    else if (await utm.isWindowsGuest(found.id)) shutDownInside = await utm.shutdownWindows(found.id);
+  }
   // A guest that is already shutting down from the inside needs no second request.
-  if (found.status === "started" || args.mode !== "request") await utmctlOk(["stop", found.id, `--${args.mode}`]);
+  if (!shutDownInside && (found.status === "started" || args.mode !== "request")) await utmctlOk(["stop", found.id, `--${args.mode}`]);
   const stopped = await utm.waitForStatus(found.id, "stopped", args.mode === "request" ? 120_000 : 20_000);
   return {
     id: found.id,
     name: found.name,
     status: await utm.status(found.id),
-    ...(stopped ? {} : { note: args.mode === "request" ? "The guest has not shut down yet; Windows guests often ignore the request. Shut it down from inside with guest_exec ([\"shutdown\", \"/s\", \"/t\", \"0\"] on Windows, [\"systemctl\", \"poweroff\"] on Linux) and call stop_vm again to wait, or use mode force." : "Still stopping." }),
+    ...(stopped ? {} : { note: args.mode === "request" ? "The guest has not shut down yet. If the server could not reach it (no guest agent or SSH yet), it only sent UTM's request, which Windows and macOS ignore. Shut it down from inside with guest_exec once wait_for_guest is ready, and call stop_vm again to wait, or use mode force." : "Still stopping." }),
   };
 });
 
@@ -291,6 +441,7 @@ tool("set_shared_folder", {
   annotations: change,
 }, async (args) => {
   const found = await stoppedVm(args.vm, "change its shared folder");
+  if (found.backend === "apple") throw new Error("Shared folders are not supported for Apple Virtualization VMs here yet. Use guest_push_file and guest_pull_file.");
   const directory = hostPath(args.directory);
   if (!statSync(directory).isDirectory()) throw new Error(`${directory} is not a directory.`);
   await osascript(scripts.SET_SHARE, [found.id, args.mode, directory]);
@@ -301,18 +452,19 @@ tool("set_shared_folder", {
 // Inside the guest
 
 tool("wait_for_guest", {
-  description: "Wait until the guest's agent answers, which is what makes guest_exec, file transfer and the IP address available. Returns `ready` with the guest's IP, or `ready: false` if the time ran out; call it again to keep waiting.",
+  description: "Wait until the guest can be reached, which is what makes guest_exec, file transfer and the IP address available: through the guest agent on QEMU VMs, over SSH on macOS VMs. Returns `ready` with the guest's IP, or `ready: false` if the time ran out; call it again to keep waiting. On a macOS VM's first boot it also authorises the server's SSH key and gives the account passwordless sudo.",
   inputSchema: { vm, timeout_seconds: z.number().int().min(1).max(600).default(120) },
   annotations: readOnly,
 }, async (args) => {
   const found = await managedVm(args.vm);
-  return { id: found.id, name: found.name, ...(await utm.waitForGuest(found.id, args.timeout_seconds * 1000)) };
+  const wait = found.backend === "apple" ? macos.waitForGuest(found, args.timeout_seconds * 1000) : utm.waitForGuest(found.id, args.timeout_seconds * 1000);
+  return { id: found.id, name: found.name, ...(await wait) };
 });
 
 tool("guest_exec", {
   description:
     "Run a program inside the guest and return its exit code, stdout and stderr. The command is a program and its arguments, not a shell line: for pipes, redirects or `&&`, run a shell, e.g. [\"sh\", \"-c\", \"…\"] on Linux or [\"powershell\", \"-NoProfile\", \"-Command\", \"…\"] on Windows. " +
-    "Runs with the guest agent's privileges: root on Linux, SYSTEM on Windows.",
+    "Runs with the guest agent's privileges: root on Linux, SYSTEM on Windows. On macOS it runs over SSH as the account create_macos_vm made, which has passwordless sudo: prefix [\"sudo\"] for root.",
   inputSchema: {
     vm,
     command: z.array(z.string()).min(1).describe("Program followed by its arguments."),
@@ -323,12 +475,20 @@ tool("guest_exec", {
   annotations: change,
 }, async (args) => {
   const found = await managedVm(args.vm);
+  if (found.backend === "apple") {
+    const result = await macos.exec(found, args.command, { env: args.env, stdin: args.stdin, timeoutMs: args.timeout_seconds * 1000 });
+    return execResult(result);
+  }
   const argv = ["exec", found.id, "--hide"];
   if (args.stdin !== undefined) argv.push("--input");
   for (const [key, value] of Object.entries(args.env ?? {})) argv.push("--env", `${key}=${value}`);
   argv.push("--cmd", ...args.command);
   const result = await utmctl(argv, { input: args.stdin, timeoutMs: args.timeout_seconds * 1000 });
   if (/guest agent is not running/i.test(result.stderr)) throw new Error("The guest agent is not answering. Call wait_for_guest first.");
+  return execResult(result);
+});
+
+function execResult(result) {
   return {
     exit_code: result.timedOut ? null : result.code,
     stdout: result.stdout,
@@ -336,7 +496,7 @@ tool("guest_exec", {
     ...(result.timedOut ? { timed_out: true, note: "Stopped waiting; the program may still be running in the guest." } : {}),
     ...(result.truncated ? { truncated: true } : {}),
   };
-});
+}
 
 tool("guest_push_file", {
   description: `Copy one file from the host into the guest. The host file must be inside an allowed host directory (the exchange directory ${FILES_DIR} always is). Binary safe. For a directory, archive it first.`,
@@ -350,7 +510,8 @@ tool("guest_push_file", {
   const found = await managedVm(args.vm);
   const source = hostPath(args.host_path);
   if (!statSync(source).isFile()) throw new Error(`${source} is not a file.`);
-  await utmctlOk(["file", "push", found.id, args.guest_path, "--hide"], { stdinFile: source, timeoutMs: 1_800_000 });
+  if (found.backend === "apple") await macos.pushFile(found, source, args.guest_path);
+  else await utmctlOk(["file", "push", found.id, args.guest_path, "--hide"], { stdinFile: source, timeoutMs: 1_800_000 });
   return { pushed: source, guest_path: args.guest_path, bytes: statSync(source).size };
 });
 
@@ -365,7 +526,8 @@ tool("guest_pull_file", {
 }, async (args) => {
   const found = await managedVm(args.vm);
   const destination = hostPath(args.host_path, { mustExist: false });
-  await utmctlOk(["file", "pull", found.id, args.guest_path, "--hide"], { stdoutFile: destination, timeoutMs: 1_800_000 });
+  if (found.backend === "apple") await macos.pullFile(found, args.guest_path, destination);
+  else await utmctlOk(["file", "pull", found.id, args.guest_path, "--hide"], { stdoutFile: destination, timeoutMs: 1_800_000 });
   return { pulled: args.guest_path, host_path: destination, bytes: statSync(destination).size };
 });
 
@@ -382,11 +544,12 @@ tool("snapshot_list", {
 });
 
 tool("snapshot_create", {
-  description: "Save the VM's current state as a snapshot. Taken while the VM is running it includes the running state and takes a second or two; taken while stopped it holds the disks only. A VM with an NVMe disk, which includes Windows VMs made here, can only be snapshotted while stopped. Shared folders and removable drives are not included.",
+  description: "Save the VM's current state as a snapshot. Taken while the VM is running it includes the running state and takes a second or two; taken while stopped it holds the disks only. A VM with an NVMe disk, which includes Windows VMs made here, and any macOS VM can only be snapshotted while stopped. Shared folders and removable drives are not included.",
   inputSchema: { vm, name: z.string().min(1).max(80).describe("A name already in use gets a number appended; the name actually used is returned.") },
   annotations: change,
 }, async (args) => {
   const found = await managedVm(args.vm);
+  requireStoppedForSnapshot(found, "take a snapshot");
   const created = (await utmctlOk(["snapshot", "create", found.id, "--name", args.name], { timeoutMs: 600_000 })).trim();
   const all = await utm.snapshots(found.id);
   return { id: found.id, name: found.name, snapshot: all.find((item) => item.name === created) ?? { name: created } };
@@ -398,6 +561,7 @@ tool("snapshot_restore", {
   annotations: destructive,
 }, async (args) => {
   const found = await managedVm(args.vm);
+  requireStoppedForSnapshot(found, "be restored to a snapshot");
   await utmctlOk(["snapshot", "restore", found.id, "--snapshot", args.snapshot], { timeoutMs: 600_000 });
   return { id: found.id, name: found.name, restored: args.snapshot, status: await utm.status(found.id) };
 });
@@ -416,7 +580,7 @@ tool("snapshot_delete", {
 // The display, for what a command cannot reach: an installer, a login screen, a boot menu.
 
 tool("capture_screen", {
-  description: "Take a picture of a running VM's display and return it. The VM needs a display device: Windows VMs made here have one, Linux VMs made here are headless and do not. Use this to see where an installer or boot is, not as the normal way to read a guest.",
+  description: "Take a picture of a running VM's display and return it. The VM needs a display device: Windows and macOS VMs made here have one, Linux VMs made here are headless and do not. A macOS VM's window must be open in UTM. Use this to see where an installer or boot is, not as the normal way to read a guest.",
   inputSchema: { vm },
   annotations: readOnly,
 }, async (args) => {
