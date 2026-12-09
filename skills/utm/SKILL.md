@@ -23,7 +23,7 @@ When a tool refuses, the message says which setting the user would change (`UTM_
 2. Create, clone or start.
 3. **`wait_for_guest`.** A VM that is `started` is powered on, not ready. Guest commands, file transfer and the IP address work only once the guest agent answers. If it returns `ready: false`, call it again; it does not mean failure.
 4. Work inside with `guest_exec`, `guest_push_file`, `guest_pull_file`.
-5. Stop with `stop_vm` (mode `request` shuts a Linux guest down cleanly; Windows ignores it, so run `shutdown /s /t 0` with `guest_exec` first).
+5. Stop with `stop_vm` (mode `request` shuts Linux and macOS guests down cleanly; Windows ignores it, so run `shutdown /s /t 0` with `guest_exec` first).
 
 ## Getting a VM
 

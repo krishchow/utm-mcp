@@ -203,6 +203,22 @@ export async function exec(found, command, { env, stdin, timeoutMs }) {
   return result;
 }
 
+/**
+ * Shut the guest down from inside, because macOS ignores the shutdown request UTM sends. Returns false
+ * when the guest cannot be reached over SSH, so the caller can fall back to that request.
+ */
+export async function shutdown(found) {
+  let where;
+  try {
+    where = await target(found);
+  } catch {
+    return false;
+  }
+  const result = await ssh(where.ip, where.user, "sudo -n shutdown -h now", { timeoutMs: 30_000 });
+  // shutdown drops the connection, so 255 with "closed by remote host" means it worked.
+  return result.code === 0 || (result.code === 255 && /closed by remote host/i.test(result.stderr));
+}
+
 export async function pushFile(found, source, guestPath) {
   const { ip, user } = await target(found);
   const result = await ssh(ip, user, `cat > ${quote(guestPath)}`, { stdinFile: source, timeoutMs: 1_800_000 });

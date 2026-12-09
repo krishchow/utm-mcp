@@ -9,7 +9,7 @@ macOS guests run on Apple's Virtualization framework, not QEMU, and have no QEMU
 - `guest_exec` runs as the account `create_macos_vm` made (`agent` by default), not as root. The account has passwordless sudo: `["sudo", "…"]`.
 - The command goes through the account's login shell (zsh) after each argument is quoted, so a list such as `["sh", "-c", "…"]` behaves as it does on Linux.
 - It needs the guest's network. A guest that has lost its network can only be reached through the display tools.
-- Exit code 255 can be the program's own, or a connection dropped by the program (`sudo shutdown -h now` returns 255 with `Connection … closed by remote host`). When the server could not reach the guest at all, the call fails with `Could not reach the guest over SSH`.
+- Exit code 255 can be the program's own, or a connection dropped by the program (a shutdown returns 255 with `Connection … closed by remote host`). When the server could not reach the guest at all, the call fails with `Could not reach the guest over SSH`.
 
 ## Creating one
 
@@ -23,8 +23,8 @@ Setup without clicks needs macOS 27 or later on both the host and the guest. On 
 ## Running it
 
 - **Display.** The VM's window opens in UTM, and has to stay open for `capture_screen`. `click` uses the pixel coordinates of the captured image.
-- **Stopping.** macOS ignores `stop_vm` with `request`. Run `guest_exec` with `["sudo", "shutdown", "-h", "now"]`, then `stop_vm` to wait for it.
-- **Snapshots** need the VM stopped and hold the disks only. Restoring one takes a second.
+- **Stopping.** macOS ignores the shutdown request UTM sends, so `stop_vm` with `request` runs `sudo shutdown -h now` in the guest over SSH and waits; it took 8 seconds. If the guest cannot be reached it falls back to UTM's request, which macOS ignores: use `force` then.
+- **Snapshots** hold the disks only. Taking and restoring one needs the VM stopped, and the tools say so rather than passing UTM's error through; deleting one works while it runs. Restoring takes a second.
 - **Clones** take a second, get their own MAC address and so their own IP, and keep the account and the server's key: `wait_for_guest` is ready on the first try. They share the source's hostname and machine identity.
 - **Address.** The guest gets its address from the host's DHCP server for the shared network (192.168.64.0/24). The server finds it in `/var/db/dhcpd_leases` by MAC address when UTM cannot report it. It can change between boots; look it up with `get_vm` or `wait_for_guest` each time.
 

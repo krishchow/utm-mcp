@@ -66,6 +66,16 @@ async function stoppedVm(ref, action) {
   return found;
 }
 
+/** Apple Virtualization VMs can only be snapshotted or rolled back while stopped. */
+function requireStoppedForSnapshot(found, action) {
+  if (found.backend === "apple" && found.status !== "stopped") {
+    throw new Error(
+      `"${found.name}" is ${found.status}, and a macOS VM can only ${action} while stopped: it has no running-state snapshots. ` +
+        "Call stop_vm first (it shuts macOS down cleanly), then try again.",
+    );
+  }
+}
+
 async function newVmName(name) {
   if (await utm.vmExists(name)) throw new Error(`A virtual machine named "${name}" already exists.`);
 }
@@ -279,20 +289,22 @@ tool("start_vm", {
 });
 
 tool("stop_vm", {
-  description: "Stop a VM. `request` asks the guest OS to shut down cleanly and waits up to two minutes (Windows and macOS guests often ignore it; shut those down with guest_exec, `shutdown /s /t 0` on Windows or `sudo shutdown -h now` on macOS, then call this to wait); `force` powers it off at once, like pulling the plug; `kill` ends the VM process and is for a VM that does not respond to force.",
+  description: "Stop a VM. `request` shuts the guest OS down cleanly and waits up to two minutes (on macOS it runs `shutdown` inside the guest, which ignores the plain request; Windows guests often ignore it too, so shut those down with guest_exec and `shutdown /s /t 0`, then call this to wait); `force` powers it off at once, like pulling the plug; `kill` ends the VM process and is for a VM that does not respond to force.",
   inputSchema: { vm, mode: z.enum(["request", "force", "kill"]).default("request") },
   annotations: change,
 }, async (args) => {
   const found = await managedVm(args.vm);
   if (found.status === "stopped") return { id: found.id, name: found.name, status: "stopped" };
+  // macOS ignores UTM's shutdown request, so shut it down from inside when the server can reach it.
+  const shutDownInside = args.mode === "request" && found.status === "started" && found.backend === "apple" && (await macos.shutdown(found));
   // A guest that is already shutting down from the inside needs no second request.
-  if (found.status === "started" || args.mode !== "request") await utmctlOk(["stop", found.id, `--${args.mode}`]);
+  if (!shutDownInside && (found.status === "started" || args.mode !== "request")) await utmctlOk(["stop", found.id, `--${args.mode}`]);
   const stopped = await utm.waitForStatus(found.id, "stopped", args.mode === "request" ? 120_000 : 20_000);
   return {
     id: found.id,
     name: found.name,
     status: await utm.status(found.id),
-    ...(stopped ? {} : { note: args.mode === "request" ? "The guest has not shut down yet; Windows and macOS guests often ignore the request. Shut it down from inside with guest_exec ([\"shutdown\", \"/s\", \"/t\", \"0\"] on Windows, [\"systemctl\", \"poweroff\"] on Linux, [\"sudo\", \"shutdown\", \"-h\", \"now\"] on macOS) and call stop_vm again to wait, or use mode force." : "Still stopping." }),
+    ...(stopped ? {} : { note: args.mode === "request" ? "The guest has not shut down yet; Windows guests often ignore the request. Shut it down from inside with guest_exec ([\"shutdown\", \"/s\", \"/t\", \"0\"] on Windows, [\"systemctl\", \"poweroff\"] on Linux) and call stop_vm again to wait, or use mode force." : "Still stopping." }),
   };
 });
 
@@ -467,6 +479,7 @@ tool("snapshot_create", {
   annotations: change,
 }, async (args) => {
   const found = await managedVm(args.vm);
+  requireStoppedForSnapshot(found, "take a snapshot");
   const created = (await utmctlOk(["snapshot", "create", found.id, "--name", args.name], { timeoutMs: 600_000 })).trim();
   const all = await utm.snapshots(found.id);
   return { id: found.id, name: found.name, snapshot: all.find((item) => item.name === created) ?? { name: created } };
@@ -478,6 +491,7 @@ tool("snapshot_restore", {
   annotations: destructive,
 }, async (args) => {
   const found = await managedVm(args.vm);
+  requireStoppedForSnapshot(found, "be restored to a snapshot");
   await utmctlOk(["snapshot", "restore", found.id, "--snapshot", args.snapshot], { timeoutMs: 600_000 });
   return { id: found.id, name: found.name, restored: args.snapshot, status: await utm.status(found.id) };
 });
