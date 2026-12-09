@@ -198,7 +198,8 @@ export async function exec(found, command, { env, stdin, timeoutMs }) {
   const vars = Object.entries(env ?? {}).map(([key, value]) => quote(`${key}=${value}`));
   const line = [...(vars.length ? ["env", ...vars] : []), ...command.map(quote)].join(" ");
   const result = await ssh(ip, user, line, { input: stdin, timeoutMs });
-  if (result.code === 255 && !result.timedOut && /connect|refused|timed out|denied|resolve/i.test(result.stderr)) failIfUnreachable(result);
+  // A program that drops the connection, such as shutdown, has run: that is a result, not a failure to reach the guest.
+  if (result.code === 255 && /Connection refused|Connection timed out|Operation timed out|No route to host|Permission denied|Could not resolve/i.test(result.stderr)) failIfUnreachable(result);
   return result;
 }
 
@@ -212,6 +213,7 @@ export async function pushFile(found, source, guestPath) {
 export async function pullFile(found, guestPath, destination) {
   const { ip, user } = await target(found);
   const result = await ssh(ip, user, `cat ${quote(guestPath)}`, { stdoutFile: destination, timeoutMs: 1_800_000 });
+  if (result.code !== 0 || result.timedOut) rmSync(destination, { force: true });
   failIfUnreachable(result);
   if (result.code !== 0) throw new Error(result.stderr.trim() || `Reading ${guestPath} failed with exit code ${result.code}.`);
 }

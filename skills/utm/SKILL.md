@@ -1,13 +1,13 @@
 ---
 name: utm
-description: Create, run, snapshot and operate UTM virtual machines on macOS through the utm MCP server, with no GUI and no desktop control. Use when asked to set up a Linux or Windows VM in UTM, make a sandbox or throwaway VM, snapshot or roll back a VM, run a command or copy files inside a guest, share a folder with a guest, or watch an OS installation.
+description: Create, run, snapshot and operate UTM virtual machines on macOS through the utm MCP server, with no GUI and no desktop control. Use when asked to set up a Linux, Windows or macOS VM in UTM, make a sandbox or throwaway VM, snapshot or roll back a VM, run a command or copy files inside a guest, share a folder with a guest, or watch an OS installation.
 ---
 
 # UTM virtual machines
 
 The `utm` MCP server is a broker between you and UTM. Each tool is one fixed operation; there is no tool that runs an arbitrary command on the host. Use the tools rather than calling `utmctl` or `osascript` yourself: they apply the rules below, wait for the right states, and write an audit log.
 
-Checked on UTM 5.0.9, macOS 26, Apple silicon, QEMU backend, with Debian 13 and Windows 11 guests.
+Checked on UTM 5.0.9, macOS 26, Apple silicon, QEMU backend, with Debian 13 and Windows 11 guests; macOS 27 guests on the Apple Virtualization backend on a macOS 27 host.
 
 ## What you may touch
 
@@ -35,6 +35,8 @@ When a tool refuses, the message says which setting the user would change (`UTM_
 
 **Windows, from an installer ISO, in about twenty minutes.** `create_windows_vm` writes an answer file and starts an unattended installation that needs no input. See [references/windows-guests.md](references/windows-guests.md) for what to expect and how to tell it is finished.
 
+**macOS, from an IPSW, in under an hour plus the download.** `create_macos_vm` installs macOS on Apple's Virtualization framework, then `wait_for_macos_install`, `start_vm` and `wait_for_guest` take it to a signed-in account you reach over SSH. See [references/macos-guests.md](references/macos-guests.md).
+
 **Another copy of a VM that works.** `clone_vm` takes about a second and gives the copy its own MAC address. Build one good VM, keep it stopped as a template, and clone it for each use. A cloned cloud-init Linux guest needs one more step before it has a network; it is in the Linux reference.
 
 **A run you will throw away.** `start_vm` with `disposable: true` writes nothing to disk. Simpler than snapshot and restore when you want none of it kept.
@@ -46,8 +48,9 @@ When a tool refuses, the message says which setting the user would change (`UTM_
 - For pipes, redirects, `&&` or globbing, run a shell: `["sh", "-c", "…"]` on Linux, `["powershell", "-NoProfile", "-Command", "…"]` or `["cmd", "/c", "…"]` on Windows.
 - It returns `exit_code`, `stdout` and `stderr`. A non-zero exit code is a result, not a tool error.
 - It runs as root on Linux and SYSTEM on Windows. That is an administrative channel: fine for setup and repair, wrong for testing how something behaves for an ordinary user. For that, SSH in as the user (below).
+- On macOS it runs over SSH as the account `create_macos_vm` made, which has passwordless sudo: put `"sudo"` first for root. It needs the guest's network, unlike the guest agent.
 - If it reports `timed_out`, the program may still be running in the guest. Start long jobs in the background and poll, rather than raising the timeout.
-- It works when the guest has no network, which makes it the way to repair one.
+- On Linux and Windows it works when the guest has no network, which makes it the way to repair one.
 
 `guest_push_file` and `guest_pull_file` move one file each and are binary safe. For a directory, archive it on one side and unpack on the other.
 
@@ -57,6 +60,7 @@ When a tool refuses, the message says which setting the user would change (`UTM_
 
 - `snapshot_create` on a **running** VM captures the running state. `snapshot_restore` then returns the VM to that moment, still running, in a second or two.
 - On a **stopped** VM a snapshot holds the disks only.
+- **macOS VMs can only be snapshotted while stopped.**
 - **Windows VMs can only be snapshotted while stopped.** Their NVMe disk rules out saving running state, and suspending them.
 - A running-state snapshot holds the guest's memory, so it is large: about 800 MB for an idle 2 GiB Linux guest.
 - A name already in use gets a number appended. Use the name or id the tool returns.
@@ -81,6 +85,7 @@ Never send `space` or `enter` blindly. Look with `capture_screen` first: the foc
 | `…is outside the directories this server may use` | Move the file into an allowed directory, or ask the user to allow that one. |
 | `The guest agent is not answering` | The guest is still booting or installing, or has no agent. Call `wait_for_guest`. |
 | `…is started. Stop it before you…` | Cloning, deleting and configuration changes need a stopped VM. |
+| `Could not reach the guest over SSH` | A macOS guest is still starting, or has no network. Call `wait_for_guest`. |
 | `wait_for_guest` is ready but `ip` is null | The agent is up and the guest has no address. Inspect with `guest_exec`. Usual after cloning a cloud-init guest. |
 | A new Linux VM never becomes ready | The image may be for the wrong architecture, or may not run cloud-init. |
 

@@ -197,8 +197,8 @@ tool("clone_vm", {
 tool("create_macos_vm", {
   description:
     "Create a macOS VM on Apple's Virtualization framework and start installing macOS into it. Apple silicon only. " +
-    "Without an IPSW, UTM first downloads the latest macOS this Mac supports (about 18 GB; progress stays at 0 while it downloads). Returns once the installation has started. " +
-    "Then: poll wait_for_macos_install until it is done (typically 15 to 40 minutes), call start_vm, whose first start sets up the account with automatic login and Remote Login, and poll wait_for_guest, which authorises the server's SSH key and gives the account passwordless sudo. " +
+    "Without an IPSW, UTM first downloads the latest macOS this Mac supports (about 25 GB, kept in its cache for the next VM; progress stays at 0 while it downloads). Returns once the installation has started. The finished VM takes about 30 GB of disk. " +
+    "Then: poll wait_for_macos_install until it is done (about 5 minutes once the image is on disk), call start_vm, whose first start sets up the account with automatic login and Remote Login, and poll wait_for_guest, which authorises the server's SSH key and gives the account passwordless sudo. " +
     "Setting the account up without any clicks needs macOS 27 or later on both this Mac and the guest; on older versions the guest stops at Setup Assistant, which you would have to drive with capture_screen, click and send_keys.",
   inputSchema: {
     name: newName.describe("Name for the new VM."),
@@ -274,12 +274,12 @@ tool("start_vm", {
     id: found.id,
     name: found.name,
     status: await utm.status(found.id),
-    ...(account ? { note: `On the first start after installation macOS sets up the account "${account.username}" by itself, which takes a few minutes. Poll wait_for_guest.` } : {}),
+    ...(account ? { note: `On the first start after installation macOS sets up the account "${account.username}" by itself. Poll wait_for_guest.` } : {}),
   };
 });
 
 tool("stop_vm", {
-  description: "Stop a VM. `request` asks the guest OS to shut down cleanly and waits up to two minutes (Windows guests often ignore it; shut those down with guest_exec and `shutdown /s /t 0`, then call this to wait); `force` powers it off at once, like pulling the plug; `kill` ends the VM process and is for a VM that does not respond to force.",
+  description: "Stop a VM. `request` asks the guest OS to shut down cleanly and waits up to two minutes (Windows and macOS guests often ignore it; shut those down with guest_exec, `shutdown /s /t 0` on Windows or `sudo shutdown -h now` on macOS, then call this to wait); `force` powers it off at once, like pulling the plug; `kill` ends the VM process and is for a VM that does not respond to force.",
   inputSchema: { vm, mode: z.enum(["request", "force", "kill"]).default("request") },
   annotations: change,
 }, async (args) => {
@@ -292,7 +292,7 @@ tool("stop_vm", {
     id: found.id,
     name: found.name,
     status: await utm.status(found.id),
-    ...(stopped ? {} : { note: args.mode === "request" ? "The guest has not shut down yet; Windows guests often ignore the request. Shut it down from inside with guest_exec ([\"shutdown\", \"/s\", \"/t\", \"0\"] on Windows, [\"systemctl\", \"poweroff\"] on Linux) and call stop_vm again to wait, or use mode force." : "Still stopping." }),
+    ...(stopped ? {} : { note: args.mode === "request" ? "The guest has not shut down yet; Windows and macOS guests often ignore the request. Shut it down from inside with guest_exec ([\"shutdown\", \"/s\", \"/t\", \"0\"] on Windows, [\"systemctl\", \"poweroff\"] on Linux, [\"sudo\", \"shutdown\", \"-h\", \"now\"] on macOS) and call stop_vm again to wait, or use mode force." : "Still stopping." }),
   };
 });
 
@@ -359,6 +359,7 @@ tool("set_shared_folder", {
   annotations: change,
 }, async (args) => {
   const found = await stoppedVm(args.vm, "change its shared folder");
+  if (found.backend === "apple") throw new Error("Shared folders are not supported for Apple Virtualization VMs here yet. Use guest_push_file and guest_pull_file.");
   const directory = hostPath(args.directory);
   if (!statSync(directory).isDirectory()) throw new Error(`${directory} is not a directory.`);
   await osascript(scripts.SET_SHARE, [found.id, args.mode, directory]);
@@ -461,7 +462,7 @@ tool("snapshot_list", {
 });
 
 tool("snapshot_create", {
-  description: "Save the VM's current state as a snapshot. Taken while the VM is running it includes the running state and takes a second or two; taken while stopped it holds the disks only. A VM with an NVMe disk, which includes Windows VMs made here, can only be snapshotted while stopped. Shared folders and removable drives are not included.",
+  description: "Save the VM's current state as a snapshot. Taken while the VM is running it includes the running state and takes a second or two; taken while stopped it holds the disks only. A VM with an NVMe disk, which includes Windows VMs made here, and any macOS VM can only be snapshotted while stopped. Shared folders and removable drives are not included.",
   inputSchema: { vm, name: z.string().min(1).max(80).describe("A name already in use gets a number appended; the name actually used is returned.") },
   annotations: change,
 }, async (args) => {
