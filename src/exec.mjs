@@ -6,16 +6,19 @@ import { createReadStream, createWriteStream } from "node:fs";
 export const UTMCTL = process.env.UTMCTL ?? "/Applications/UTM.app/Contents/MacOS/utmctl";
 export const OSASCRIPT = "/usr/bin/osascript";
 export const HDIUTIL = "/usr/bin/hdiutil";
+export const SSH = "/usr/bin/ssh";
+export const SSH_KEYGEN = "/usr/bin/ssh-keygen";
 
 const MAX_OUTPUT = 200_000;
 
 /**
  * Run a program to completion. Never rejects for a non-zero exit: the caller reads `code`.
  * `stdinFile` and `stdoutFile` stream a host file through the child without buffering it.
+ * `env` is added to the server's own environment.
  */
-export function run(file, args, { input, stdinFile, stdoutFile, timeoutMs = 60_000 } = {}) {
+export function run(file, args, { input, stdinFile, stdoutFile, env, timeoutMs = 60_000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"], ...(env ? { env: { ...process.env, ...env } } : {}) });
     let stdout = "";
     let stderr = "";
     let truncated = false;

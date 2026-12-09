@@ -12,6 +12,7 @@ import { osascript, utmctl, utmctlOk } from "./exec.mjs";
 import { feedbackGuidance, registerUtmFeedback } from "./feedback.mjs";
 import { buildLinuxSeed, buildWindowsSupport, removeMedia } from "./media.mjs";
 import { audit, describePolicy, FILES_DIR, hostPath, isManaged, requireManaged } from "./policy.mjs";
+import * as macos from "./macos.mjs";
 import * as utm from "./utm.mjs";
 
 const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -91,14 +92,15 @@ tool("get_vm", {
 }, async (args) => {
   const found = await utm.resolveVm(args.vm);
   const detail = await utm.describeVm(found.id);
-  const addresses = found.status === "started" ? await utm.guestAddresses(found.id) : null;
+  const apple = found.backend === "apple";
+  const addresses = found.status !== "started" ? null : apple ? [await macos.guestIp(found.id)].filter(Boolean) : await utm.guestAddresses(found.id);
   let snapshotList = [];
   try {
     snapshotList = await utm.snapshots(found.id);
   } catch {
     // Not every backend has snapshots.
   }
-  return { ...found, managed: isManaged(found), ...detail, guest_agent: addresses !== null, guest_addresses: addresses ?? [], snapshots: snapshotList };
+  return { ...found, managed: isManaged(found), ...detail, guest_agent: !apple && addresses !== null, ...(apple ? { ssh_user: await macos.sshUser(found.id) } : {}), guest_addresses: addresses ?? [], snapshots: snapshotList };
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -192,6 +194,61 @@ tool("clone_vm", {
   return { id: copy.id, name: copy.name, mac, status: "stopped", cloned_from: source.name };
 });
 
+tool("create_macos_vm", {
+  description:
+    "Create a macOS VM on Apple's Virtualization framework and start installing macOS into it. Apple silicon only. " +
+    "Without an IPSW, UTM first downloads the latest macOS this Mac supports (about 18 GB; progress stays at 0 while it downloads). Returns once the installation has started. " +
+    "Then: poll wait_for_macos_install until it is done (typically 15 to 40 minutes), call start_vm, whose first start sets up the account with automatic login and Remote Login, and poll wait_for_guest, which authorises the server's SSH key and gives the account passwordless sudo. " +
+    "Setting the account up without any clicks needs macOS 27 or later on both this Mac and the guest; on older versions the guest stops at Setup Assistant, which you would have to drive with capture_screen, click and send_keys.",
+  inputSchema: {
+    name: newName.describe("Name for the new VM."),
+    ipsw: z.string().optional().describe("Absolute host path of a macOS restore image (.ipsw), inside an allowed host directory. Leave out to download the latest."),
+    memory_mib: z.number().int().min(4096).max(65536).default(8192),
+    cpus: z.number().int().min(2).max(32).default(4),
+    disk_gib: z.number().int().min(40).max(2048).default(64).describe("Size of the system disk. It is sparse: the host only stores what the guest writes."),
+    username: z.string().regex(macos.USERNAME).default("agent").describe("Short name of the administrator account to create."),
+    password: z.string().min(1).max(64).regex(/^[^\n]*$/).optional().describe("Password for that account. One is generated and returned if you leave this out."),
+  },
+  annotations: change,
+}, async (args) => {
+  const ipsw = args.ipsw ? hostPath(args.ipsw) : "";
+  await newVmName(args.name);
+  const password = args.password ?? randomBytes(9).toString("base64url");
+  const notes = `${NOTES}\n${macos.userNote(args.username)}`;
+  const id = await osascript(scripts.CREATE_MACOS, [args.name, ipsw, args.memory_mib, args.cpus, args.disk_gib * 1024, notes], { timeoutMs: 600_000 });
+  macos.savePendingAccount(args.name, { username: args.username, password });
+  await osascript(scripts.INSTALL_MACOS, [id], { timeoutMs: 600_000 });
+  return {
+    id,
+    name: args.name,
+    username: args.username,
+    password,
+    status: "installing",
+    next: "Poll wait_for_macos_install until installed is true, then call start_vm and poll wait_for_guest.",
+  };
+});
+
+tool("wait_for_macos_install", {
+  description: "Wait for a macOS installation started by create_macos_vm. Returns `installed: true` when it has finished, or the progress so far (0 to 1) when the time runs out; call it again to keep waiting. Progress stays at 0 while UTM downloads the restore image.",
+  inputSchema: { vm, timeout_seconds: z.number().int().min(1).max(600).default(300) },
+  annotations: readOnly,
+}, async (args) => {
+  const found = await managedVm(args.vm);
+  const deadline = Date.now() + args.timeout_seconds * 1000;
+  for (;;) {
+    const state = await macos.installProgress(found.id);
+    if (state.error) {
+      throw new Error(
+        `UTM has no installation in progress for "${found.name}": ${state.error} ` +
+          "UTM forgets a finished installation when it restarts, so if one completed earlier, call start_vm; otherwise create the VM again.",
+      );
+    }
+    if (!state.installing) return { id: found.id, name: found.name, installed: true, next: "Call start_vm, then poll wait_for_guest." };
+    if (Date.now() >= deadline) return { id: found.id, name: found.name, installed: false, progress: state.progress };
+    await new Promise((done) => setTimeout(done, 5000));
+  }
+});
+
 // ---------------------------------------------------------------------------------------------
 // Running
 
@@ -205,9 +262,20 @@ tool("start_vm", {
   annotations: change,
 }, async (args) => {
   const found = await managedVm(args.vm);
-  await utmctlOk(["start", found.id, "--hide", ...(args.disposable ? ["--disposable"] : [])]);
+  // An Apple VM's window has to be open for capture_screen, so it is not hidden.
+  const apple = found.backend === "apple";
+  const account = apple ? macos.pendingAccount(found.name) : null;
+  const argv = ["start", found.id, ...(apple ? [] : ["--hide"]), ...(args.disposable ? ["--disposable"] : [])];
+  // UTM applies provisioning only on the first start after macOS is installed and ignores it after.
+  if (account) argv.push(...macos.provisioningArgs(account));
+  await utmctlOk(argv, account ? { input: `${account.password}\n` } : undefined);
   if (args.boot_from_cd) await utm.pressKeyThroughBoot(found.id, 20);
-  return { id: found.id, name: found.name, status: await utm.status(found.id) };
+  return {
+    id: found.id,
+    name: found.name,
+    status: await utm.status(found.id),
+    ...(account ? { note: `On the first start after installation macOS sets up the account "${account.username}" by itself, which takes a few minutes. Poll wait_for_guest.` } : {}),
+  };
 });
 
 tool("stop_vm", {
@@ -301,18 +369,19 @@ tool("set_shared_folder", {
 // Inside the guest
 
 tool("wait_for_guest", {
-  description: "Wait until the guest's agent answers, which is what makes guest_exec, file transfer and the IP address available. Returns `ready` with the guest's IP, or `ready: false` if the time ran out; call it again to keep waiting.",
+  description: "Wait until the guest can be reached, which is what makes guest_exec, file transfer and the IP address available: through the guest agent on QEMU VMs, over SSH on macOS VMs. Returns `ready` with the guest's IP, or `ready: false` if the time ran out; call it again to keep waiting. On a macOS VM's first boot it also authorises the server's SSH key and gives the account passwordless sudo.",
   inputSchema: { vm, timeout_seconds: z.number().int().min(1).max(600).default(120) },
   annotations: readOnly,
 }, async (args) => {
   const found = await managedVm(args.vm);
-  return { id: found.id, name: found.name, ...(await utm.waitForGuest(found.id, args.timeout_seconds * 1000)) };
+  const wait = found.backend === "apple" ? macos.waitForGuest(found, args.timeout_seconds * 1000) : utm.waitForGuest(found.id, args.timeout_seconds * 1000);
+  return { id: found.id, name: found.name, ...(await wait) };
 });
 
 tool("guest_exec", {
   description:
     "Run a program inside the guest and return its exit code, stdout and stderr. The command is a program and its arguments, not a shell line: for pipes, redirects or `&&`, run a shell, e.g. [\"sh\", \"-c\", \"…\"] on Linux or [\"powershell\", \"-NoProfile\", \"-Command\", \"…\"] on Windows. " +
-    "Runs with the guest agent's privileges: root on Linux, SYSTEM on Windows.",
+    "Runs with the guest agent's privileges: root on Linux, SYSTEM on Windows. On macOS it runs over SSH as the account create_macos_vm made, which has passwordless sudo: prefix [\"sudo\"] for root.",
   inputSchema: {
     vm,
     command: z.array(z.string()).min(1).describe("Program followed by its arguments."),
@@ -323,12 +392,20 @@ tool("guest_exec", {
   annotations: change,
 }, async (args) => {
   const found = await managedVm(args.vm);
+  if (found.backend === "apple") {
+    const result = await macos.exec(found, args.command, { env: args.env, stdin: args.stdin, timeoutMs: args.timeout_seconds * 1000 });
+    return execResult(result);
+  }
   const argv = ["exec", found.id, "--hide"];
   if (args.stdin !== undefined) argv.push("--input");
   for (const [key, value] of Object.entries(args.env ?? {})) argv.push("--env", `${key}=${value}`);
   argv.push("--cmd", ...args.command);
   const result = await utmctl(argv, { input: args.stdin, timeoutMs: args.timeout_seconds * 1000 });
   if (/guest agent is not running/i.test(result.stderr)) throw new Error("The guest agent is not answering. Call wait_for_guest first.");
+  return execResult(result);
+});
+
+function execResult(result) {
   return {
     exit_code: result.timedOut ? null : result.code,
     stdout: result.stdout,
@@ -336,7 +413,7 @@ tool("guest_exec", {
     ...(result.timedOut ? { timed_out: true, note: "Stopped waiting; the program may still be running in the guest." } : {}),
     ...(result.truncated ? { truncated: true } : {}),
   };
-});
+}
 
 tool("guest_push_file", {
   description: `Copy one file from the host into the guest. The host file must be inside an allowed host directory (the exchange directory ${FILES_DIR} always is). Binary safe. For a directory, archive it first.`,
@@ -350,7 +427,8 @@ tool("guest_push_file", {
   const found = await managedVm(args.vm);
   const source = hostPath(args.host_path);
   if (!statSync(source).isFile()) throw new Error(`${source} is not a file.`);
-  await utmctlOk(["file", "push", found.id, args.guest_path, "--hide"], { stdinFile: source, timeoutMs: 1_800_000 });
+  if (found.backend === "apple") await macos.pushFile(found, source, args.guest_path);
+  else await utmctlOk(["file", "push", found.id, args.guest_path, "--hide"], { stdinFile: source, timeoutMs: 1_800_000 });
   return { pushed: source, guest_path: args.guest_path, bytes: statSync(source).size };
 });
 
@@ -365,7 +443,8 @@ tool("guest_pull_file", {
 }, async (args) => {
   const found = await managedVm(args.vm);
   const destination = hostPath(args.host_path, { mustExist: false });
-  await utmctlOk(["file", "pull", found.id, args.guest_path, "--hide"], { stdoutFile: destination, timeoutMs: 1_800_000 });
+  if (found.backend === "apple") await macos.pullFile(found, args.guest_path, destination);
+  else await utmctlOk(["file", "pull", found.id, args.guest_path, "--hide"], { stdoutFile: destination, timeoutMs: 1_800_000 });
   return { pulled: args.guest_path, host_path: destination, bytes: statSync(destination).size };
 });
 
@@ -416,7 +495,7 @@ tool("snapshot_delete", {
 // The display, for what a command cannot reach: an installer, a login screen, a boot menu.
 
 tool("capture_screen", {
-  description: "Take a picture of a running VM's display and return it. The VM needs a display device: Windows VMs made here have one, Linux VMs made here are headless and do not. Use this to see where an installer or boot is, not as the normal way to read a guest.",
+  description: "Take a picture of a running VM's display and return it. The VM needs a display device: Windows and macOS VMs made here have one, Linux VMs made here are headless and do not. A macOS VM's window must be open in UTM. Use this to see where an installer or boot is, not as the normal way to read a guest.",
   inputSchema: { vm },
   annotations: readOnly,
 }, async (args) => {

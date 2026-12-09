@@ -51,7 +51,7 @@ and leaves a record.
 | | |
 |---|---|
 | Look | `get_policy`, `list_vms`, `get_vm` |
-| Create | `create_linux_vm` (cloud image and cloud-init), `create_windows_vm` (unattended install from an ISO), `clone_vm` |
+| Create | `create_linux_vm` (cloud image and cloud-init), `create_windows_vm` (unattended install from an ISO), `create_macos_vm` and `wait_for_macos_install` (install from an IPSW), `clone_vm` |
 | Run | `start_vm`, `stop_vm`, `suspend_vm`, `delete_vm` |
 | Configure | `configure_vm`, `set_shared_folder`, `detach_media` |
 | Guest | `wait_for_guest`, `guest_exec`, `guest_push_file`, `guest_pull_file` |
@@ -59,7 +59,13 @@ and leaves a record.
 | Display | `capture_screen`, `send_keys`, `click` |
 | Feedback | `submit_feedback`, only when feedback is turned on (below) |
 
-The guest tools are the same for Linux and Windows; they go through the QEMU guest agent.
+The guest tools are the same for Linux, Windows and macOS. On Linux and Windows they go through the
+QEMU guest agent. macOS guests run on Apple's Virtualization framework, which has none, so the server
+reaches them over SSH instead: UTM turns on Remote Login when it sets the guest up, and on the first
+`wait_for_guest` the server signs in once with the account's password to authorise its own key
+(`~/.utm-mcp/ssh/id_ed25519`) and give the account passwordless sudo. The password is kept in
+`~/.utm-mcp/media/<vm>/` only until then. Setting a macOS guest up without clicks needs macOS 27 or
+later on both the host and the guest.
 
 ## Feedback
 
@@ -87,6 +93,7 @@ Reports are anonymous: each installation is a random `install:…` id.
 - `src/policy.mjs`: the rules above and the audit log.
 - `src/exec.mjs`, `src/applescript.mjs`: every local command the server can run.
 - `src/media.mjs`: the cloud-init seed and the Windows answer file.
+- `src/macos.mjs`: macOS guests: the install, the account handoff, and SSH in place of the guest agent.
 - `src/feedback.mjs`: `submit_feedback`, when `UTM_MCP_FEEDBACK_ENDPOINT` or `MCP_FEEDBACK_ENDPOINT`
   is set.
 - `skills/utm/`: the skill, with references for Linux guests, Windows guests, and doing the same
@@ -119,7 +126,7 @@ tags and pushes. Nothing is committed, tagged or pushed unless npm accepted the 
 
 ## Requirements
 
-macOS with UTM 5 in `/Applications`, Node 22.13 or later (`engines` in `package.json`; the server
+macOS on Apple silicon with UTM 5 in `/Applications`, Node 22.13 or later (`engines` in `package.json`; the server
 says so and exits on anything older, and `.nvmrc` picks Node 22 for work on this repository). The
 first use raises a macOS prompt asking to let the calling app control UTM. Windows installs need
 UTM's Windows guest tools to have been downloaded once.
